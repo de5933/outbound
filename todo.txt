@@ -1,9 +1,8 @@
 [X] Save game to local storage
-[ ] Lock camera rotation to the ship (rotate the map instread)
-[ ] More map presets
+[ ] Lock camera rotation to the ship (rotate the map instead)
 [x] Icons for minerals
-[ ] Icons for cargo
-[ ] Science bug: If there is a station in a non-loaded chunk, the ship will try to gather science from the planet and then halt once the station appears. 
+[x] Icons for cargo
+[x] Science bug: If there is a station in a non-loaded chunk, the ship will try to gather science from the planet and then halt once the station appears. 
 [x] Asteroid stations. 
 	Built on asteroids. 
 	They collect minerals automatically.
@@ -23,7 +22,7 @@
 	Mineral collection rate
 	Science collection rate
 	Cargo capacity
-[ ] Rocket equation. Simulate ship's mass, accounting for fuel and cargo. 
+[x] Rocket equation. Simulate ship's mass, accounting for fuel and cargo. 
 	Thrusters apply thrust, not acceleration. When the tanks are full, acceleration is reduced. 
 [x] Fix station names
 [x] Include station distance on package entries
@@ -41,9 +40,21 @@
 	From there, the player can undock from the starship and explore the star system freely. 
 	The starship can be salvaged to produce a Station Core, but this means there is no way to leave the system until a new starship is built. 
 	Extrasolar systems have no space stations. The player must build their own. 
+[x] Add splash screen and main menu
+    Continue (loads most recent save, does not appear if there are no saves)
+		New Game
+		  Map/Seed
+		Load
+		Settings
+		How to play
+[x] Clean up escape menus
+    Allow multiple saves per type. For instance, the player can start as many new "Solar System" games as they like, and they can be saved separately. The map/seed is just a property of the game save set on creation.
+[x] WSAD navigation in the main menu and pause menu
+[x] Move the ISS south of Earth in the Solar System maps so it's easier to dock
+[ ] Starship salvage bug: Salvaging gives a Station Core but doesn't remove the starship, so the player can reattach it and still leave the system. 
+[ ] Clean up icons. The dimensions and colors of the mineral and science icons don't look right. 
 
-
-Update the station menu to place some items in submenus. Follow this structure:
+[x] Update the station menu to place some items in submenus. Follow this structure:
 Services
 	Refuel
 	O2 Resupply
@@ -61,5 +72,3 @@ Cargo
 	Pick Up Cargo
 	Deliver Cargo
 Rename Station
-
-1.25.25 ST Querty1 Qwerty1

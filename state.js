@@ -150,6 +150,7 @@ export function resetShip() {
 	ship.vy = 0;
 	ship.angle = -Math.PI / 2;
 	ship.angularVel = 0;
+	ship.maxHp = SHIP_MAX_HP; // upgrades are cleared below
 	ship.hp = ship.maxHp;
 	ship.fuel = FUEL_MAX;
 	ship.lifeSupport = LIFE_SUPPORT_MAX;

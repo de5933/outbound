@@ -9,6 +9,7 @@ import {
 	SHIP_UPGRADES,
 	STARSHIP_COMPONENT_MIN_LEVEL, STARSHIP_COMPONENT_TYPES,
 	STARSHIP_COMPONENT_COST_SCI, STARSHIP_COMPONENT_COST_MIN,
+	SHIP_DRY_MASS, FUEL_MASS, CARGO_MASS, RAMJET_MASS,
 } from '../constants.js';
 
 let STATION_PREFIXES = [];
@@ -119,6 +120,14 @@ export function shipCargoUsed(ship) {
 	let total = Math.floor(ship.minerals);
 	for (const c of ship.cargo) total += Math.floor(c.amount);
 	return total;
+}
+
+/** Current ship mass. Fuel and cargo only have mass in ideal rocket mode. */
+export function shipMass(ship, idealRocket) {
+	let mass = SHIP_DRY_MASS;
+	if (ship.dockedWithRamjet) mass += RAMJET_MASS;
+	if (idealRocket) mass += ship.fuel * FUEL_MASS + shipCargoUsed(ship) * CARGO_MASS;
+	return mass;
 }
 
 /** Effective fuel max including upgrades. */

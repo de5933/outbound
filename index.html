@@ -3,24 +3,47 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Space Game</title>
+    <title>Outbound</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <canvas id="gameCanvas"></canvas>
-    <div id="hud">
+    <div id="hud" class="hidden">
         <div>Speed: <span id="speed">0.0</span> m/s</div>
         <div><span id="seed-label">Seed</span>: <span id="seed"></span></div>
     </div>
     <div id="menu" class="hidden">
-        <div id="menu-panel">
+        <div class="menu-panel hidden" data-panel="splash">
+            <h1 class="game-title">OUTBOUND</h1>
+            <div class="splash-prompt">Press any key</div>
+        </div>
+        <div class="menu-panel hidden" data-panel="main">
+            <h1 class="game-title">OUTBOUND</h1>
+            <button class="menu-btn" id="continue-btn">Continue<span class="menu-btn-detail" id="continue-detail"></span></button>
+            <button class="menu-btn" data-open="new-game">New Game</button>
+            <button class="menu-btn" data-open="load">Load</button>
+            <button class="menu-btn" data-open="settings">Settings</button>
+            <button class="menu-btn" data-open="help">How to Play</button>
+        </div>
+        <div class="menu-panel hidden" data-panel="pause">
             <h1>PAUSED</h1>
             <div class="menu-divider"></div>
+            <button class="menu-btn" id="resume-btn">Resume</button>
+            <button class="menu-btn" id="save-btn">Save</button>
+            <button class="menu-btn" data-open="load">Load</button>
+            <button class="menu-btn" data-open="settings">Settings</button>
+            <button class="menu-btn" data-open="help">How to Play</button>
+            <button class="menu-btn" id="quit-btn">Save &amp; Quit to Main Menu</button>
+        </div>
+        <div class="menu-panel hidden" data-panel="new-game">
+            <h1>NEW GAME</h1>
+            <div class="menu-divider"></div>
             <div class="menu-section">
-                <label for="map-mode">Mode</label>
+                <label for="map-mode">Map</label>
                 <select id="map-mode">
                     <option value="procedural">Procedural</option>
                     <option value="solar-system">Solar System</option>
+                    <option value="solar-system-moons">Solar System (with Moons)</option>
                     <option value="binary-stars">Binary Stars</option>
                     <option value="nebula-cluster">Nebula Cluster</option>
                     <option value="the-expanse">The Expanse</option>
@@ -34,17 +57,16 @@
                     <button id="random-seed-btn" title="Random seed">&#x21bb;</button>
                 </div>
             </div>
-            <div class="menu-buttons">
-                <button id="restart-btn">Restart</button>
-                <button id="resume-btn">Resume</button>
-            </div>
-            <button id="load-btn">Load Game</button>
-            <div id="save-list" class="hidden"></div>
-            <div id="save-status" class="menu-hint"></div>
-            <button id="settings-btn">Settings</button>
-            <div class="menu-hint">[ESC] to resume</div>
+            <button class="menu-btn" id="start-btn">Start</button>
+            <button class="menu-btn back-btn">Back</button>
         </div>
-        <div id="settings-panel" class="hidden">
+        <div class="menu-panel hidden" data-panel="load">
+            <h1>LOAD</h1>
+            <div class="menu-divider"></div>
+            <div id="save-list"></div>
+            <button class="menu-btn back-btn">Back</button>
+        </div>
+        <div class="menu-panel hidden" data-panel="settings">
             <h1>SETTINGS</h1>
             <div class="menu-divider"></div>
             <div class="menu-section">
@@ -59,24 +81,28 @@
                     <span>Ideal Rocket Mode</span>
                 </label>
             </div>
-            <button id="controls-btn">Controls</button>
-            <div id="controls-panel" class="hidden">
-                <div class="controls-grid">
-                    <span class="key">W A S D</span><span>RCS Thrusters</span>
-                    <span class="key">Q / E</span><span>Rotate</span>
-                    <span class="key">SPACE</span><span>Main Drive</span>
-                    <span class="key">X</span><span>Kill Rotation</span>
-                    <span class="key">Z</span><span>Kill All Velocity</span>
-                    <span class="key">R</span><span>Auto Flip (upgrade required)</span>
-                    <span class="key">F</span><span>Dock / Undock</span>
-                    <span class="key">+ / -</span><span>Zoom In / Out</span>
-                    <span class="key">T</span><span>Inventory</span>
-                    <span class="key">TAB</span><span>Back / Close</span>
-                    <span class="key">ESC</span><span>Pause Menu</span>
-                </div>
-            </div>
-            <button id="settings-back-btn">Back</button>
+            <button class="menu-btn back-btn">Back</button>
         </div>
+        <div class="menu-panel hidden" data-panel="help">
+            <h1>HOW TO PLAY</h1>
+            <div class="menu-divider"></div>
+            <p class="help-text">Gather science near planets and minerals near asteroids and debris. Give them to stations to level them up. Dock to refuel and restock oxygen before you run out.</p>
+            <div class="controls-grid">
+                <span class="key">W A S D</span><span>RCS Thrusters</span>
+                <span class="key">Q / E</span><span>Rotate</span>
+                <span class="key">SPACE</span><span>Main Drive</span>
+                <span class="key">X</span><span>Kill Rotation</span>
+                <span class="key">Z</span><span>Kill All Velocity</span>
+                <span class="key">R</span><span>Auto Flip (upgrade required)</span>
+                <span class="key">F</span><span>Dock / Undock</span>
+                <span class="key">+ / -</span><span>Zoom In / Out</span>
+                <span class="key">T</span><span>Inventory</span>
+                <span class="key">TAB</span><span>Back / Close</span>
+                <span class="key">ESC</span><span>Pause Menu</span>
+            </div>
+            <button class="menu-btn back-btn">Back</button>
+        </div>
+        <div id="menu-status" role="status"></div>
     </div>
     <div id="game-over" class="hidden">
         <div id="game-over-panel">

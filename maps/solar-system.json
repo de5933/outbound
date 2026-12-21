@@ -46,7 +46,8 @@
 		{
 			"type": "station",
 			"name": "ISS Relay",
-			"x": 2550, "y": 180,
+			"id": "st_2550_180",
+			"x": 2400, "y": 500,
 			"size": 30,
 			"arms": 4,
 			"angle": 0,

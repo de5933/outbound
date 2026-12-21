@@ -40,13 +40,9 @@ export let WORLD_SEED = urlParams.has('seed')
 	? parseInt(urlParams.get('seed'), 10) || 0
 	: Math.floor(Math.random() * 2147483647);
 
-// Check for ?map= parameter — will be loaded async in game.js init
+// A ?map= or ?seed= link opens the New Game menu with that world filled in
 export const initialMap = urlParams.get('map') || null;
-
-// Update URL to show current seed without reloading (only if no map param)
-if (!initialMap && !urlParams.has('seed')) {
-	history.replaceState(null, '', `?seed=${WORLD_SEED}`);
-}
+export const hasInitialSeed = urlParams.has('seed');
 
 // Stars in multiple parallax layers
 export const starLayers = [
@@ -126,7 +122,6 @@ function regenerateStars() {
 export function resetWorld(seed) {
 	worldMode = 'procedural';
 	WORLD_SEED = seed;
-	history.replaceState(null, '', `?seed=${WORLD_SEED}`);
 	// Clear chunk cache and system layout
 	for (const key in chunkCache) delete chunkCache[key];
 	systemLayout = null;
@@ -138,7 +133,6 @@ export function resetWorld(seed) {
 export async function resetWorldPreset(mapName) {
 	await loadPresetMap(mapName);
 	worldMode = 'preset';
-	history.replaceState(null, '', `?map=${mapName}`);
 	regenerateClouds();
 	regenerateStars();
 }
@@ -470,7 +464,6 @@ export async function switchToSystem(seed, label) {
 	if (seed === universe.homeSystemSeed && universe.homePresetMap) {
 		await loadPresetMap(universe.homePresetMap);
 		worldMode = 'preset';
-		history.replaceState(null, '', `?map=${universe.homePresetMap}`);
 		regenerateClouds();
 		regenerateStars();
 	} else {
@@ -513,7 +506,7 @@ export async function switchToSystem(seed, label) {
 				const ccy = Math.floor(st.y / CHUNK_SIZE);
 				const objs = generateChunk(ccx, ccy);
 				for (const obj of objs) {
-					if (obj.type === 'station' && Math.abs(obj.x - st.x) < 1 && Math.abs(obj.y - st.y) < 1) {
+					if (obj.type === 'station' && (obj.id === st.id || (Math.abs(obj.x - st.x) < 1 && Math.abs(obj.y - st.y) < 1))) {
 						Object.assign(obj, {
 							id: st.id, level: st.level, name: st.name,
 							storedScience: st.storedScience, storedMinerals: st.storedMinerals,

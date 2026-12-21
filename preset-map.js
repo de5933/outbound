@@ -116,7 +116,8 @@ function hydrateStation(raw) {
 		: [160, 160, 180];
 	const station = {
 		type: 'station',
-		id: `st_${Math.round(raw.x)}_${Math.round(raw.y)}`,
+		// Saves and cargo refer to stations by id, so a map gives an explicit one when it moves a station
+		id: raw.id || `st_${Math.round(raw.x)}_${Math.round(raw.y)}`,
 		x: raw.x,
 		y: raw.y,
 		baseSize,

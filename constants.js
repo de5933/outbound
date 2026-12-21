@@ -4,9 +4,9 @@ export const SHIP_WIDTH = 16;
 export const SHIP_MAX_HP = 100;
 
 // Physics
-export const SHIP_DRY_MASS = 1;          // ship mass without propellant (unit mass)
-export const SHIP_MASS_RATIO = 3;        // wet/dry mass ratio (ideal rocket mode)
-export const EXHAUST_VELOCITY = 300;     // effective exhaust velocity (m/s)
+export const SHIP_DRY_MASS = 1;          // ship mass without fuel or cargo (unit mass)
+export const FUEL_MASS = 0.02;           // mass per unit of fuel (ideal rocket mode): a standard full tank is 2x the dry ship
+export const CARGO_MASS = 0.01;          // mass per unit of cargo or minerals (ideal rocket mode)
 export const RCS_FORCE = 120;
 export const RCS_TORQUE = 5;
 export const MAIN_DRIVE_FORCE = 400;
@@ -202,7 +202,7 @@ export const INTERSTELLAR_STAR_VISIT_MAX_VEL = 50;
 export const RAMJET_LENGTH = 120;
 export const RAMJET_WIDTH = 35;
 export const RAMJET_SCOOP_RADIUS = 60;
-export const RAMJET_MASS_MULT = 3; // ship acceleration divided by this when hauling ramjet
+export const RAMJET_MASS = 2; // added to the ship's mass when hauling the ramjet (in every mode)
 
 // Star System Structure
 export const SYSTEM_RADIUS = 12000;             // radius of the system boundary circle

@@ -31,31 +31,131 @@ canvas {
     position: absolute;
     inset: 0;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
     background: rgba(0, 0, 0, 0.7);
     z-index: 10;
 }
 
+#menu.title-screen {
+    background: none;
+}
+
+#hud.hidden,
+.menu-panel.hidden,
 #menu.hidden {
     display: none;
 }
 
-#menu-panel {
-    width: 320px;
+.menu-panel {
+    width: 360px;
+    max-width: 100vw;
+    max-height: calc(100vh - 60px);
+    overflow-y: auto;
     padding: 28px 32px;
     background: rgba(10, 15, 30, 0.95);
     border: 1px solid rgba(80, 180, 255, 0.5);
     text-align: center;
 }
 
-#menu-panel h1 {
+.menu-panel h1 {
     margin: 0 0 12px;
     font-size: 32px;
     font-weight: bold;
     color: #fff;
     letter-spacing: 6px;
     text-shadow: 0 0 12px rgba(80, 180, 255, 0.4);
+}
+
+.menu-panel[data-panel="splash"],
+.menu-panel[data-panel="main"] {
+    background: none;
+    border: none;
+    overflow: visible;
+}
+
+.menu-panel[data-panel="splash"] {
+    cursor: pointer;
+}
+
+/* Wider than the panel it sits in */
+.menu-panel h1.game-title {
+    margin: 0 -200px 36px;
+    font-size: clamp(32px, 8vw, 64px);
+    letter-spacing: 0.25em;
+    text-indent: 0.25em;
+}
+
+.splash-prompt {
+    font-size: 14px;
+    letter-spacing: 2px;
+    color: rgb(180, 200, 220);
+    animation: splash-pulse 2s ease-in-out infinite;
+}
+
+@keyframes splash-pulse {
+    50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .splash-prompt { animation: none; }
+}
+
+.menu-btn {
+    display: block;
+    width: 100%;
+    padding: 10px 0;
+    margin-bottom: 8px;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid rgba(80, 180, 255, 0.4);
+    color: rgb(180, 200, 220);
+    font-family: 'Courier New', monospace;
+    font-size: 14px;
+    letter-spacing: 1px;
+    cursor: pointer;
+}
+
+.menu-btn:last-child {
+    margin-bottom: 0;
+}
+
+.menu-btn.hidden {
+    display: none;
+}
+
+.menu-btn:hover:not(:disabled),
+.menu-btn:focus {
+    background: rgba(80, 180, 255, 0.15);
+    border-color: rgba(80, 180, 255, 0.8);
+    color: #fff;
+    outline: none;
+}
+
+.menu-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.menu-btn-detail {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    letter-spacing: 0;
+    color: rgba(180, 200, 220, 0.6);
+}
+
+.help-text {
+    margin-bottom: 16px;
+    font-size: 12px;
+    line-height: 1.5;
+    text-align: left;
+    color: rgba(180, 200, 220, 0.8);
+}
+
+.menu-panel .controls-grid {
+    margin-bottom: 20px;
+    text-align: left;
 }
 
 .menu-divider {
@@ -138,13 +238,11 @@ canvas {
     border-color: rgba(80, 180, 255, 0.8);
 }
 
-#restart-btn,
 #death-restart-btn {
     color: #f80;
     border-color: rgba(255, 136, 0, 0.4);
 }
 
-#restart-btn:hover,
 #death-restart-btn:hover {
     background: rgba(255, 136, 0, 0.15);
     border-color: rgba(255, 136, 0, 0.8);
@@ -189,150 +287,62 @@ canvas {
     color: #5bf;
 }
 
-#load-btn {
-    width: 100%;
-    padding: 8px 0;
-    margin-bottom: 8px;
-    background: rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(80, 180, 255, 0.4);
-    color: rgb(180, 200, 220);
-    font-family: 'Courier New', monospace;
-    font-size: 13px;
-    letter-spacing: 1px;
-    cursor: pointer;
-}
-
-#load-btn:hover {
-    background: rgba(80, 180, 255, 0.15);
-    border-color: rgba(80, 180, 255, 0.8);
-}
-
 #save-list {
-    margin-bottom: 12px;
-    max-height: 150px;
+    margin-bottom: 16px;
+    max-height: 45vh;
     overflow-y: auto;
 }
 
-#save-list.hidden {
-    display: none;
+.save-empty {
+    padding: 6px 0;
+    font-size: 12px;
+    color: rgba(180, 200, 220, 0.5);
 }
 
-#save-list .save-entry {
+.save-entry {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 6px 10px;
-    margin-bottom: 2px;
+    margin-bottom: 4px;
     background: rgba(0, 0, 0, 0.4);
     border: 1px solid rgba(80, 180, 255, 0.2);
+}
+
+.save-entry button {
+    background: none;
+    border: none;
     color: rgb(180, 200, 220);
     font-family: 'Courier New', monospace;
-    font-size: 11px;
+    font-size: 13px;
     cursor: pointer;
 }
 
-#save-list .save-entry:hover {
-    background: rgba(80, 180, 255, 0.15);
-    border-color: rgba(80, 180, 255, 0.6);
-}
-
-#save-list .save-entry .save-name {
+.save-entry .save-open {
     flex: 1;
-}
-
-#save-list .save-entry .save-delete {
-    color: rgba(255, 100, 100, 0.6);
-    cursor: pointer;
-    margin-left: 8px;
-    font-size: 13px;
-}
-
-#save-list .save-entry .save-delete:hover {
-    color: rgba(255, 100, 100, 1);
-}
-
-#settings-btn {
-    width: 100%;
-    padding: 8px 0;
-    margin-bottom: 16px;
-    background: rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(80, 180, 255, 0.4);
-    color: rgb(180, 200, 220);
-    font-family: 'Courier New', monospace;
-    font-size: 13px;
-    letter-spacing: 1px;
-    cursor: pointer;
-}
-
-#settings-btn:hover {
-    background: rgba(80, 180, 255, 0.15);
-    border-color: rgba(80, 180, 255, 0.8);
-}
-
-#settings-panel {
-    width: 320px;
-    padding: 28px 32px;
-    background: rgba(10, 15, 30, 0.95);
-    border: 1px solid rgba(80, 180, 255, 0.5);
-    text-align: center;
-}
-
-#settings-panel.hidden {
-    display: none;
-}
-
-#settings-panel h1 {
-    margin: 0 0 12px;
-    font-size: 32px;
-    font-weight: bold;
-    color: #fff;
-    letter-spacing: 6px;
-    text-shadow: 0 0 12px rgba(80, 180, 255, 0.4);
-}
-
-#controls-btn {
-    width: 100%;
-    padding: 8px 0;
-    margin-bottom: 8px;
-    background: rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(80, 180, 255, 0.4);
-    color: rgb(180, 200, 220);
-    font-family: 'Courier New', monospace;
-    font-size: 13px;
-    letter-spacing: 1px;
-    cursor: pointer;
-}
-
-#controls-btn:hover {
-    background: rgba(80, 180, 255, 0.15);
-    border-color: rgba(80, 180, 255, 0.8);
-}
-
-#settings-back-btn {
-    width: 100%;
-    padding: 8px 0;
-    margin-top: 8px;
-    background: rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(80, 180, 255, 0.4);
-    color: rgb(180, 200, 220);
-    font-family: 'Courier New', monospace;
-    font-size: 13px;
-    letter-spacing: 1px;
-    cursor: pointer;
-}
-
-#settings-back-btn:hover {
-    background: rgba(80, 180, 255, 0.15);
-    border-color: rgba(80, 180, 255, 0.8);
-}
-
-#controls-panel {
-    margin-bottom: 16px;
+    min-width: 0;
+    padding: 8px 10px;
     text-align: left;
+    overflow-wrap: anywhere;
 }
 
-#controls-panel.hidden {
-    display: none;
+.save-entry .save-delete {
+    padding: 0 12px;
+    color: rgba(255, 100, 100, 0.7);
+}
+
+.save-entry button:hover,
+.save-entry button:focus {
+    background: rgba(80, 180, 255, 0.15);
+    outline: none;
+}
+
+.save-entry .unreadable {
+    opacity: 0.5;
+}
+
+.save-detail {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: rgba(180, 200, 220, 0.6);
 }
 
 .controls-grid {
@@ -460,12 +470,11 @@ canvas {
     box-shadow: 0 0 6px rgba(80, 180, 255, 0.2);
 }
 
-#save-status {
+#menu-status {
     min-height: 16px;
-    margin-bottom: 8px;
-    font-size: 11px;
+    margin-top: 10px;
+    font-size: 12px;
     text-align: center;
-    transition: color 0.3s;
 }
 
 .menu-hint {

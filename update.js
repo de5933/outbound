@@ -1,5 +1,5 @@
 import {
-	SHIP_MAX_HP, SHIP_DRY_MASS, SHIP_MASS_RATIO, RCS_FORCE, RCS_TORQUE, MAIN_DRIVE_FORCE,
+	SHIP_MAX_HP, RCS_FORCE, RCS_TORQUE, MAIN_DRIVE_FORCE,
 	GRAVITY_STRENGTH, GRAVITY_RANGE_MULT, CHUNK_SIZE,
 	FUEL_MAX, RCS_FUEL_RATE, ROTATION_FUEL_RATE, MAIN_DRIVE_FUEL_RATE,
 	REFUEL_RATE, REFUEL_RANGE, INTERACT_RANGE,
@@ -12,7 +12,7 @@ import {
 	MINERAL_DEBRIS_RATE, MINERAL_DEBRIS_RANGE, CARGO_CAPACITY,
 	STATION_MINERAL_CAP_BASE, STATION_MINERAL_CAP_PER_LV,
 	CARGO_SEARCH_RANGE, CARGO_GEN_INTERVAL,
-	STATION_CORE_MIN_DIST, STATION_CORE_PLANET_CLEARANCE, RAMJET_MASS_MULT,
+	STATION_CORE_MIN_DIST, STATION_CORE_PLANET_CLEARANCE,
 	SYSTEM_BOUNDARY_GRAVITY, SYSTEM_BOUNDARY_FADE,
 	INTERSTELLAR_THRUST, INTERSTELLAR_ROTATION_SPEED,
 	INTERSTELLAR_CHUNK_SIZE, INTERSTELLAR_STAR_VISIT_RANGE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
@@ -21,7 +21,7 @@ import { keys, justPressed, consumeWheelDelta } from './input.js';
 import { ship, thrusters, explosionParts, menuOpen, setMenuOpen, godMode, idealRocketMode, advanceGameTime, gameTime, spawnExplosion, universe, zoom, setZoom } from './state.js';
 import { generateChunk, worldMode, presetSpawn, addObjectToWorld, mulberry32, generateInterstellarChunkAt, getHomeStar, switchToSystem, switchToInterstellar, getCurrentSystemLayout, getSystemSpawn } from './world.js';
 import { generateStarship } from './objects/starship.js';
-import { getStationMenuItems, executeMenuItem, getScienceEntries, giveScience, generateStation, generateStationCargo, shipCargoUsed, pickUpCargoItem, shipCargoFree, levelReqs, tryLevelUp, getUpgradeBonus, getStationScienceEntries, collectStationScienceEntry, stationMaxDockSpeed } from './objects/station.js';
+import { getStationMenuItems, executeMenuItem, getScienceEntries, giveScience, generateStation, generateStationCargo, shipCargoUsed, shipMass, pickUpCargoItem, shipCargoFree, levelReqs, tryLevelUp, getUpgradeBonus, getStationScienceEntries, collectStationScienceEntry, stationMaxDockSpeed } from './objects/station.js';
 
 let lastTime = performance.now();
 
@@ -47,11 +47,7 @@ export function update(now, canvas, speedEl) {
 	// Effective stats with upgrade bonuses
 	const effFuelMax = FUEL_MAX + getUpgradeBonus(ship, 'fuel');
 	const effO2Max = LIFE_SUPPORT_MAX + getUpgradeBonus(ship, 'o2');
-	const ramjetMult = ship.dockedWithRamjet ? RAMJET_MASS_MULT : 1;
-	const effectiveRatio = idealRocketMode ? SHIP_MASS_RATIO : 1;
-	const propellantMassFull = SHIP_DRY_MASS * (effectiveRatio - 1);
-	const fuelFraction = ship.fuel / effFuelMax;
-	const currentMass = (SHIP_DRY_MASS + propellantMassFull * fuelFraction) * ramjetMult;
+	const currentMass = shipMass(ship, idealRocketMode);
 	const effRCS = (RCS_FORCE + getUpgradeBonus(ship, 'rcs')) / currentMass;
 	const effDrive = (MAIN_DRIVE_FORCE + getUpgradeBonus(ship, 'engine')) / currentMass;
 	const effTorque = RCS_TORQUE / currentMass;
@@ -225,14 +221,10 @@ export function update(now, canvas, speedEl) {
 		return;
 	}
 
-	// Menu toggle — Escape/Tab goes back one level or closes
+	// Escape/Tab goes back one level in station menus; otherwise Escape pauses (menu.js takes over the keys)
 	const backKey = justPressed['Escape'] || justPressed['Tab'];
 	if (backKey) {
-		if (menuOpen) {
-			setMenuOpen(false);
-			for (const k in justPressed) delete justPressed[k];
-			return;
-		} else if (ship.interacting && ship.collectScienceMenuOpen) {
+		if (ship.interacting && ship.collectScienceMenuOpen) {
 			ship.collectScienceMenuOpen = false;
 			ship.collectScienceMenuIndex = 0;
 			for (const k in justPressed) delete justPressed[k];
@@ -1213,10 +1205,8 @@ function updateInterstellar(dt, canvas, speedEl) {
 		return;
 	}
 
-	const backKey = justPressed['Escape'] || justPressed['Tab'];
-	if (backKey) {
-		if (menuOpen) { setMenuOpen(false); }
-		else if (justPressed['Escape']) { setMenuOpen(true); }
+	if (justPressed['Escape']) {
+		setMenuOpen(true);
 		for (const k in justPressed) delete justPressed[k];
 		return;
 	}

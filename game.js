@@ -1,12 +1,15 @@
-import { ship, thrusters, explosionParts, gameTime, menuOpen, setMenuOpen, godMode, setGodMode, idealRocketMode, setIdealRocketMode, resetShip, resetShipTo, resetGameTime, setGameTime, universe, resetUniverse, zoom, setZoom } from './state.js';
+import { ship, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode, setIdealRocketMode, resetShip, resetShipTo, resetGameTime, setGameTime, universe, resetUniverse, zoom, setZoom } from './state.js';
 import { CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE } from './constants.js';
 import {
-	WORLD_SEED, starLayers, clouds, generateChunk, getVisibleObjects,
-	resetWorld, resetWorldPreset, worldMode, initialMap, presetSpawn, presetName, activePreset,
+	WORLD_SEED, initialMap, hasInitialSeed, starLayers, clouds, generateChunk, getVisibleObjects,
+	resetWorld, resetWorldPreset, worldMode, presetSpawn, presetName, activePreset,
 	getAllCachedStations, addObjectToWorld, getInterstellarVisibleObjects, getCurrentSystemLayout,
 	getSystemSpawn,
 } from './world.js';
 import { update, requestRespawn } from './update.js';
+import { justPressed, consumeWheelDelta } from './input.js';
+import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName } from './saves.js';
+import { openMenu, openPanel, closeMenu, isMenuVisible, onPanelShow, setMenuStatus } from './menu.js';
 import { registerStationName, lookupStationName, shipFuelMax, shipO2Max, getUpgradeBonus } from './objects/station.js';
 import { generateStarship, renderStarship } from './objects/starship.js';
 import { renderShip, renderTrajectory, renderOrbitalVector, renderDamageFlash, renderDamageTint, renderRefuelLines } from './render-ship.js';
@@ -23,23 +26,20 @@ const ctx = canvas.getContext('2d');
 const speedEl = document.getElementById('speed');
 const seedEl = document.getElementById('seed');
 const seedLabelEl = document.getElementById('seed-label');
-const menuEl = document.getElementById('menu');
+const hudEl = document.getElementById('hud');
+const continueBtn = document.getElementById('continue-btn');
+const continueDetail = document.getElementById('continue-detail');
 const seedInput = document.getElementById('seed-input');
 const seedSection = document.getElementById('seed-section');
-const restartBtn = document.getElementById('restart-btn');
+const startBtn = document.getElementById('start-btn');
 const resumeBtn = document.getElementById('resume-btn');
+const saveBtn = document.getElementById('save-btn');
+const quitBtn = document.getElementById('quit-btn');
 const randomSeedBtn = document.getElementById('random-seed-btn');
 const godModeToggle = document.getElementById('god-mode-toggle');
 const idealRocketToggle = document.getElementById('ideal-rocket-toggle');
 const mapModeSelect = document.getElementById('map-mode');
-const settingsBtn = document.getElementById('settings-btn');
-const settingsPanel = document.getElementById('settings-panel');
-const settingsBackBtn = document.getElementById('settings-back-btn');
-const controlsBtn = document.getElementById('controls-btn');
-const controlsPanel = document.getElementById('controls-panel');
-const loadBtn = document.getElementById('load-btn');
 const saveList = document.getElementById('save-list');
-const saveStatus = document.getElementById('save-status');
 const renameOverlay = document.getElementById('rename-overlay');
 const renameInput = document.getElementById('rename-input');
 const renameCancelBtn = document.getElementById('rename-cancel-btn');
@@ -61,13 +61,6 @@ function updateHudLabel() {
 	}
 }
 
-function updateSeedSectionVisibility() {
-	seedSection.style.display = mapModeSelect.value === 'procedural' ? '' : 'none';
-}
-
-seedEl.textContent = WORLD_SEED;
-seedInput.value = WORLD_SEED;
-
 function resize() {
 	canvas.width = window.innerWidth;
 	canvas.height = window.innerHeight;
@@ -75,134 +68,202 @@ function resize() {
 resize();
 window.addEventListener('resize', resize);
 
+// --- Game session ---
+
+let inGame = false;    // false on the title screens
+let saveKey = null;    // save slot of the current game
+let saveName = '';
+let busy = false;      // a game is being started or loaded
+
+function randomSeed() {
+	return 1 + Math.floor(Math.random() * 2147483646);
+}
+
+function enterGame(key, name) {
+	saveKey = key;
+	saveName = name;
+	inGame = true;
+	// A ?seed= or ?map= link has done its job once a game starts
+	history.replaceState(null, '', location.pathname);
+	hudEl.classList.remove('hidden');
+	updateHudLabel();
+	closeMenu();
+}
+
+async function startNewGame() {
+	if (busy) return;
+	busy = true;
+	try {
+		const map = mapModeSelect.value;
+		resetUniverse();
+		if (map === 'procedural') {
+			const rawSeed = seedInput.value.trim();
+			const seed = rawSeed === '' ? randomSeed() : (parseInt(rawSeed, 10) || 0);
+			// Set before generating anything: only the home system gets stations
+			universe.homeSystemSeed = seed;
+			resetWorld(seed);
+			const spawn = getSystemSpawn();
+			resetShipTo(spawn.x, spawn.y, spawn.angle);
+		} else {
+			await resetWorldPreset(map);
+			universe.homeSystemSeed = randomSeed();
+			universe.homePresetMap = map;
+			resetShipTo(presetSpawn.x, presetSpawn.y, presetSpawn.angle);
+		}
+		universe.currentSystemSeed = universe.homeSystemSeed;
+		universe.interstellarSeed = (universe.homeSystemSeed * 7 + 13) >>> 0;
+		resetGameTime();
+
+		const world = map === 'procedural' ? `Seed ${WORLD_SEED}` : mapLabel(map);
+		enterGame(newSaveKey(), uniqueSaveName(world, saveTitle));
+		autosave();
+	} catch (e) {
+		setMenuStatus('Could not start game: ' + e.message, 'error');
+	} finally {
+		busy = false;
+	}
+}
+
+/** Save before leaving the current game. Returns false if the player chooses to stay. */
+function saveBeforeLeaving() {
+	// Saving while dead would capture the wreck, so the last save stands
+	if (!inGame || ship.dead) return true;
+	const error = saveGame();
+	return !error || confirm(`Could not save the current game (${error}). Leave it anyway?`);
+}
+
+async function loadFromMenu(key) {
+	if (busy) return;
+	// Reloading the current game means going back to its last save, so don't overwrite that
+	if (key !== saveKey && !saveBeforeLeaving()) return;
+	const error = await loadGame(key);
+	if (error) setMenuStatus('Load failed: ' + error, 'error');
+}
+
+function quitToMainMenu() {
+	if (busy || !saveBeforeLeaving()) return;
+	inGame = false;
+	saveKey = null;
+	resetShip();
+	hudEl.classList.add('hidden');
+	openMenu('main');
+}
+
 // --- Menu ---
 
-function showMenu() {
-	seedInput.value = WORLD_SEED;
-	mapModeSelect.value = worldMode === 'preset' ? activePreset : 'procedural';
-	updateSeedSectionVisibility();
+/** Display name of a preset map, taken from the New Game menu. */
+function mapLabel(map) {
+	const option = [...mapModeSelect.options].find(o => o.value === map);
+	return option ? option.textContent : map;
+}
+
+/** The map or seed a save was created with. */
+function saveWorldLabel(data) {
+	if (data.worldMode === 'preset') return mapLabel(data.presetMap);
+	const home = data.universe || {};
+	// Older versions could save the previous game's universe with another world
+	const homeKnown = home.homeSystemSeed != null && home.currentSystemSeed === data.worldSeed;
+	if (!homeKnown) return `Seed ${data.worldSeed}`;
+	return home.homePresetMap ? mapLabel(home.homePresetMap) : `Seed ${home.homeSystemSeed}`;
+}
+
+function saveTitle(data) {
+	return data.name || saveWorldLabel(data);
+}
+
+function saveDetail(data) {
+	const parts = [];
+	const world = saveWorldLabel(data);
+	if (world !== saveTitle(data)) parts.push(world);
+	const minutes = Math.floor((data.gameTime || 0) / 60);
+	parts.push(minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m played` : `${minutes}m played`);
+	if (data.savedAt) parts.push(new Date(data.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }));
+	return parts.join(' \u00b7 ');
+}
+
+function updateSeedSectionVisibility() {
+	seedSection.style.display = mapModeSelect.value === 'procedural' ? '' : 'none';
+}
+
+onPanelShow('main', () => {
+	const recent = mostRecentSave();
+	continueBtn.classList.toggle('hidden', !recent);
+	if (recent) continueDetail.textContent = saveTitle(recent.data);
+});
+
+onPanelShow('pause', () => {
+	saveBtn.disabled = ship.dead;
+	quitBtn.textContent = ship.dead ? 'Quit to Main Menu' : 'Save & Quit to Main Menu';
+});
+
+onPanelShow('settings', () => {
 	godModeToggle.checked = godMode;
 	idealRocketToggle.checked = idealRocketMode;
-	controlsPanel.classList.add('hidden');
-	saveList.classList.add('hidden');
-	saveStatus.textContent = '';
-	// Always show main panel, hide settings
-	document.getElementById('menu-panel').classList.remove('hidden');
-	settingsPanel.classList.add('hidden');
-	menuEl.classList.remove('hidden');
-	if (mapModeSelect.value === 'procedural') {
-		seedInput.focus();
-		seedInput.select();
-	}
-}
+});
 
-function hideMenu() {
-	menuEl.classList.add('hidden');
-	canvas.focus();
-}
+onPanelShow('new-game', () => {
+	seedInput.value = randomSeed();
+	updateSeedSectionVisibility();
+});
 
-async function restartGame() {
-	const mode = mapModeSelect.value;
+onPanelShow('load', populateSaveList);
 
-	if (mode === 'procedural') {
-		const rawSeed = seedInput.value.trim();
-		const newSeed = rawSeed === '' ? Math.floor(Math.random() * 2147483647) : (parseInt(rawSeed, 10) || 0);
-		// Check for existing save for this seed
-		const key = saveKeyFor('procedural', newSeed);
-		if (localStorage.getItem(key)) {
-			const loaded = await loadGame(true, key);
-			if (loaded) { updateHudLabel(); setMenuOpen(false); hideMenu(); return; }
-		}
-		resetWorld(newSeed);
-		resetShip();
-		const spawn = getSystemSpawn();
-		ship.x = spawn.x;
-		ship.y = spawn.y;
-		ship.angle = spawn.angle;
-		resetGameTime();
-		seedInput.value = newSeed;
-	} else {
-		// Check for existing save for this preset
-		const key = saveKeyFor('preset', mode);
-		if (localStorage.getItem(key)) {
-			const loaded = await loadGame(true, key);
-			if (loaded) { updateHudLabel(); setMenuOpen(false); hideMenu(); return; }
-		}
-		await resetWorldPreset(mode);
-		resetShipTo(presetSpawn.x, presetSpawn.y, presetSpawn.angle);
-		resetGameTime();
-	}
+continueBtn.addEventListener('click', () => {
+	const recent = mostRecentSave();
+	if (recent) loadFromMenu(recent.key);
+});
 
-	updateHudLabel();
-	setMenuOpen(false);
-	hideMenu();
-}
+startBtn.addEventListener('click', startNewGame);
+// keyup, because menu.js keeps keydown events from reaching the input
+seedInput.addEventListener('keyup', (e) => {
+	if (e.key === 'Enter') startNewGame();
+});
+resumeBtn.addEventListener('click', closeMenu);
+quitBtn.addEventListener('click', quitToMainMenu);
 
-restartBtn.addEventListener('click', restartGame);
-
-resumeBtn.addEventListener('click', () => {
-	setMenuOpen(false);
-	hideMenu();
+saveBtn.addEventListener('click', () => {
+	const error = saveGame();
+	if (error) setMenuStatus('Save failed: ' + error, 'error');
+	else setMenuStatus('Game saved.');
 });
 
 randomSeedBtn.addEventListener('click', () => {
-	seedInput.value = Math.floor(Math.random() * 2147483647);
-});
-
-godModeToggle.addEventListener('change', () => {
-	setGodMode(godModeToggle.checked);
-});
-
-idealRocketToggle.addEventListener('change', () => {
-	setIdealRocketMode(idealRocketToggle.checked);
+	seedInput.value = randomSeed();
 });
 
 mapModeSelect.addEventListener('change', updateSeedSectionVisibility);
-mapModeSelect.addEventListener('keydown', (e) => e.stopPropagation());
 
-settingsBtn.addEventListener('click', () => {
-	document.getElementById('menu-panel').classList.add('hidden');
-	settingsPanel.classList.remove('hidden');
-});
+// --- Settings (shared by all games) ---
 
-settingsBackBtn.addEventListener('click', () => {
-	settingsPanel.classList.add('hidden');
-	document.getElementById('menu-panel').classList.remove('hidden');
-});
+const SETTINGS_KEY = 'space-game-settings';
 
-controlsBtn.addEventListener('click', () => {
-	controlsPanel.classList.toggle('hidden');
-});
+function loadSettings() {
+	try {
+		const settings = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+		setGodMode(!!settings.godMode);
+		setIdealRocketMode(!!settings.idealRocketMode);
+	} catch (e) { /* ignore corrupt settings */ }
+}
+
+function saveSettings() {
+	setGodMode(godModeToggle.checked);
+	setIdealRocketMode(idealRocketToggle.checked);
+	try {
+		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ godMode, idealRocketMode }));
+	} catch (e) {
+		setMenuStatus('Settings could not be stored: ' + e.message, 'error');
+	}
+}
+
+godModeToggle.addEventListener('change', saveSettings);
+idealRocketToggle.addEventListener('change', saveSettings);
 
 // --- Save / Load ---
 
-const SAVE_KEY_PREFIX = 'space-game-save';
 const AUTOSAVE_INTERVAL = 30000; // auto-save every 30 seconds
 
-/** Get the localStorage key for the current world. */
-function currentSaveKey() {
-	if (worldMode === 'preset') {
-		return `${SAVE_KEY_PREFIX}-preset-${activePreset}`;
-	}
-	return `${SAVE_KEY_PREFIX}-seed-${WORLD_SEED}`;
-}
-
-/** Get the save key for a specific world config (used before world is loaded). */
-function saveKeyFor(mode, seedOrMap) {
-	if (mode === 'preset') {
-		return `${SAVE_KEY_PREFIX}-preset-${seedOrMap}`;
-	}
-	return `${SAVE_KEY_PREFIX}-seed-${seedOrMap}`;
-}
-
-function saveGame(silent) {
-	// Remember which world was last played for auto-load on next visit
-	localStorage.setItem(`${SAVE_KEY_PREFIX}-last`, JSON.stringify({
-		worldMode,
-		worldSeed: WORLD_SEED,
-		presetMap: activePreset,
-	}));
-
+/** Write the current game to its slot. Returns an error message, or null on success. */
+function saveGame() {
 	const stations = getAllCachedStations();
 	// Save all generated stations so level, science, and minerals are preserved
 	const modifiedStations = stations.map(s => ({
@@ -223,13 +284,13 @@ function saveGame(silent) {
 	}));
 
 	const save = {
-		version: 2,
+		version: 3,
+		name: saveName,
+		savedAt: Date.now(),
 		worldMode,
 		worldSeed: WORLD_SEED,
 		presetMap: activePreset,
 		gameTime,
-		godMode,
-		idealRocketMode,
 		universe: {
 			mode: universe.mode,
 			homeSystemSeed: universe.homeSystemSeed,
@@ -259,40 +320,47 @@ function saveGame(silent) {
 	};
 
 	try {
-		localStorage.setItem(currentSaveKey(), JSON.stringify(save));
-		if (!silent) {
-			saveStatus.textContent = 'Game saved!';
-			saveStatus.style.color = 'rgba(100,220,160,0.8)';
-			setTimeout(() => { saveStatus.textContent = ''; }, 3000);
-		}
+		localStorage.setItem(saveKey, JSON.stringify(save));
+		return null;
 	} catch (e) {
-		if (!silent) {
-			saveStatus.textContent = 'Save failed: ' + e.message;
-			saveStatus.style.color = 'rgba(255,100,100,0.8)';
-			setTimeout(() => { saveStatus.textContent = ''; }, 3000);
-		}
+		return e.message;
 	}
 }
 
-async function loadGame(silent, key) {
-	const raw = localStorage.getItem(key || currentSaveKey());
-	if (!raw) {
-		if (!silent) {
-			saveStatus.textContent = 'No save found.';
-			saveStatus.style.color = 'rgba(255,200,80,0.8)';
-			setTimeout(() => { saveStatus.textContent = ''; }, 3000);
-		}
-		return false;
-	}
+function autosave() {
+	autosaveNotice = saveGame() ? 'autosave failed' : 'saved';
+	autosaveNotifyTime = 2;
+}
 
+/** Restore a game and switch to it. Returns an error message, or null on success. */
+async function loadGame(key) {
+	const save = readSave(key);
+	if (!save) return 'the save is missing or unreadable';
+
+	busy = true;
 	try {
-		const save = JSON.parse(raw);
-
 		// Restore world
 		if (save.worldMode === 'preset' && save.presetMap) {
 			await resetWorldPreset(save.presetMap);
 		} else {
 			resetWorld(save.worldSeed || 0);
+		}
+
+		// Restore universe state before any chunks are generated: it decides which system has stations
+		resetUniverse();
+		Object.assign(universe, save.universe);
+		if (save.worldMode === 'preset') {
+			universe.homePresetMap = save.presetMap;
+		} else if (universe.currentSystemSeed !== save.worldSeed) {
+			// Older versions could save the previous game's universe with another world
+			universe.homePresetMap = null;
+			universe.homeSystemSeed = null;
+		}
+		// Initialize universe for older saves
+		if (universe.homeSystemSeed == null) {
+			universe.homeSystemSeed = save.worldSeed || 0;
+			universe.currentSystemSeed = universe.homeSystemSeed;
+			universe.interstellarSeed = (universe.homeSystemSeed * 7 + 13) >>> 0;
 		}
 
 		// Restore ship
@@ -312,8 +380,6 @@ async function loadGame(silent, key) {
 
 		// Restore game time
 		setGameTime(save.gameTime || 0);
-		setGodMode(save.godMode || false);
-		setIdealRocketMode(save.idealRocketMode || false);
 
 		// Restore station state — generate chunks around saved stations, then overlay data
 		for (const saved of (save.stations || [])) {
@@ -348,12 +414,12 @@ async function loadGame(silent, key) {
 					minedMinerals: saved.minedMinerals || 0,
 				});
 			} else {
-				// Find the matching station by position and overlay saved state
+				// Find the matching station by id or position and overlay saved state
 				const cx = Math.floor(saved.x / CHUNK_SIZE);
 				const cy = Math.floor(saved.y / CHUNK_SIZE);
 				const objs = generateChunk(cx, cy);
 				for (const obj of objs) {
-					if (obj.type === 'station' && Math.abs(obj.x - saved.x) < 1 && Math.abs(obj.y - saved.y) < 1) {
+					if (obj.type === 'station' && (obj.id === sid || (Math.abs(obj.x - saved.x) < 1 && Math.abs(obj.y - saved.y) < 1))) {
 						obj.id = saved.id || `st_${Math.round(saved.x)}_${Math.round(saved.y)}`;
 						obj.level = saved.level;
 						obj.name = saved.name;
@@ -374,17 +440,6 @@ async function loadGame(silent, key) {
 			}
 		}
 
-		// Restore universe state
-		if (save.universe) {
-			Object.assign(universe, save.universe);
-		}
-		// Initialize universe for older saves
-		if (!universe.homeSystemSeed) {
-			universe.homeSystemSeed = save.worldSeed || WORLD_SEED;
-			universe.currentSystemSeed = universe.homeSystemSeed;
-			universe.interstellarSeed = (universe.homeSystemSeed * 7 + 13) >>> 0;
-		}
-
 		// Re-create ramjet in the world if it was placed in the current system
 		if (universe.starshipPlaced && universe.mode === 'local') {
 			const ramjet = generateStarship(
@@ -395,81 +450,63 @@ async function loadGame(silent, key) {
 			addObjectToWorld(ramjet);
 		}
 
-		updateHudLabel();
-		setMenuOpen(false);
-		hideMenu();
-		if (!silent) {
-			saveStatus.textContent = 'Game loaded!';
-			saveStatus.style.color = 'rgba(100,220,160,0.8)';
-			setTimeout(() => { saveStatus.textContent = ''; }, 3000);
-		}
-		return true;
+		enterGame(key, saveTitle(save));
+		return null;
 	} catch (e) {
-		if (!silent) {
-			saveStatus.textContent = 'Load failed: ' + e.message;
-			saveStatus.style.color = 'rgba(255,100,100,0.8)';
-			setTimeout(() => { saveStatus.textContent = ''; }, 3000);
-		}
-		return false;
+		return e.message;
+	} finally {
+		busy = false;
 	}
 }
 
-loadBtn.addEventListener('click', () => {
-	if (saveList.classList.contains('hidden')) {
-		populateSaveList();
-		saveList.classList.remove('hidden');
-	} else {
-		saveList.classList.add('hidden');
-	}
-});
-
-/** Build the save list from localStorage entries. */
 function populateSaveList() {
-	saveList.innerHTML = '';
-	const prefix = SAVE_KEY_PREFIX;
-	const keys = [];
-	for (let i = 0; i < localStorage.length; i++) {
-		const key = localStorage.key(i);
-		if (key.startsWith(prefix) && key !== `${prefix}-last`) {
-			keys.push(key);
-		}
-	}
-	if (keys.length === 0) {
-		saveList.innerHTML = '<div style="font-size:11px;color:rgba(180,200,220,0.5);padding:6px 0;text-align:center;">No saves found</div>';
+	saveList.textContent = '';
+	const saves = listSaves();
+	if (!saves.length) {
+		const empty = document.createElement('div');
+		empty.className = 'save-empty';
+		empty.textContent = 'No saved games';
+		saveList.appendChild(empty);
 		return;
 	}
-	keys.sort();
-	for (const key of keys) {
+	for (const { key, data } of saves) {
+		const isCurrent = key === saveKey;
+		const title = data ? saveTitle(data) : 'Unreadable save';
+
+		const openBtn = document.createElement('button');
+		openBtn.className = 'save-open';
+		openBtn.textContent = isCurrent ? `${title} (current)` : title;
+		// Not disabled, so the row can still be reached by keyboard to delete it
+		if (!data) openBtn.classList.add('unreadable');
+		const detail = document.createElement('span');
+		detail.className = 'save-detail';
+		detail.textContent = data ? saveDetail(data) : key;
+		openBtn.appendChild(detail);
+		openBtn.addEventListener('click', () => loadFromMenu(key));
+
 		const entry = document.createElement('div');
 		entry.className = 'save-entry';
+		entry.appendChild(openBtn);
 
-		// Parse display name from key
-		let displayName = key.replace(`${prefix}-`, '');
-		displayName = displayName.replace('seed-', 'Seed ').replace('preset-', 'Map: ');
-
-		const nameSpan = document.createElement('span');
-		nameSpan.className = 'save-name';
-		nameSpan.textContent = displayName;
-		nameSpan.addEventListener('click', async () => {
-			const loaded = await loadGame(false, key);
-			if (loaded) saveList.classList.add('hidden');
-		});
-
-		const deleteSpan = document.createElement('span');
-		deleteSpan.className = 'save-delete';
-		deleteSpan.textContent = '\u2715';
-		deleteSpan.title = 'Delete save';
-		deleteSpan.addEventListener('click', (e) => {
-			e.stopPropagation();
-			localStorage.removeItem(key);
-			populateSaveList();
-			saveStatus.textContent = 'Save deleted.';
-			saveStatus.style.color = 'rgba(255,200,80,0.8)';
-			setTimeout(() => { saveStatus.textContent = ''; }, 2000);
-		});
-
-		entry.appendChild(nameSpan);
-		entry.appendChild(deleteSpan);
+		// The game being played would just be saved again
+		if (!isCurrent) {
+			const deleteBtn = document.createElement('button');
+			deleteBtn.className = 'save-delete';
+			deleteBtn.textContent = '\u2715';
+			deleteBtn.title = 'Delete save';
+			deleteBtn.setAttribute('aria-label', `Delete ${title}`);
+			deleteBtn.addEventListener('click', () => {
+				if (!confirm(`Delete "${title}"? This can't be undone.`)) return;
+				deleteSave(key);
+				const row = [...saveList.children].indexOf(entry);
+				populateSaveList();
+				setMenuStatus('Save deleted.', 'warn');
+				// Keep the keyboard position in the list
+				const buttons = saveList.querySelectorAll('.save-open');
+				if (buttons.length) buttons[Math.min(row, buttons.length - 1)].focus();
+			});
+			entry.appendChild(deleteBtn);
+		}
 		saveList.appendChild(entry);
 	}
 }
@@ -507,87 +544,46 @@ renameInput.addEventListener('keydown', (e) => {
 	if (e.key === 'Escape') hideRenameDialog();
 });
 
-// Allow Enter in seed input to restart
-seedInput.addEventListener('keydown', (e) => {
-	if (e.key === 'Enter') {
-		restartGame();
-	}
-	// Stop game input from firing while typing
-	e.stopPropagation();
-});
+// --- Startup ---
 
-// --- Initial load ---
+function init() {
+	loadSettings();
 
-async function init() {
-	let loaded = false;
-	const hasUrlSeed = new URLSearchParams(window.location.search).has('seed');
-
-	if (initialMap) {
-		// URL specifies a preset map — check for save
-		const key = saveKeyFor('preset', initialMap);
-		if (localStorage.getItem(key)) {
-			loaded = await loadGame(true, key);
-		}
-		if (!loaded) {
-			mapModeSelect.value = initialMap;
-			await resetWorldPreset(initialMap);
-			resetShipTo(presetSpawn.x, presetSpawn.y, presetSpawn.angle);
-			resetGameTime();
-		}
-	} else if (hasUrlSeed) {
-		// URL specifies a seed — check for save with this seed
-		const key = saveKeyFor('procedural', WORLD_SEED);
-		if (localStorage.getItem(key)) {
-			loaded = await loadGame(true, key);
-		}
-	} else {
-		// No URL params — try to load the last-played world
-		try {
-			const lastRaw = localStorage.getItem(`${SAVE_KEY_PREFIX}-last`);
-			if (lastRaw) {
-				const last = JSON.parse(lastRaw);
-				const key = last.worldMode === 'preset'
-					? saveKeyFor('preset', last.presetMap)
-					: saveKeyFor('procedural', last.worldSeed);
-				if (localStorage.getItem(key)) {
-					loaded = await loadGame(true, key);
-				}
-			}
-		} catch (e) { /* ignore corrupt last-played data */ }
-	}
-
-	// A new procedural world has no saved position, and the ship's default (0, 0) is inside the primary star
-	if (!loaded && worldMode !== 'preset') {
-		const spawn = getSystemSpawn();
-		resetShipTo(spawn.x, spawn.y, spawn.angle);
-	}
-
-	// Initialize universe seed if not already set (new game)
-	if (!universe.homeSystemSeed) {
-		universe.homeSystemSeed = WORLD_SEED;
-		universe.currentSystemSeed = WORLD_SEED;
-		universe.interstellarSeed = (WORLD_SEED * 7 + 13) >>> 0;
-		// Track if home is a preset map
-		if (worldMode === 'preset' && activePreset) {
-			universe.homePresetMap = activePreset;
-		}
-	}
-
-	updateHudLabel();
-
-	// Auto-save at regular intervals
 	// Skip while dead, or the save would capture the wreck and Load would restore a dead ship
 	setInterval(() => {
-		if (ship.dead) return;
-		saveGame(true);
-		autosaveNotifyTime = 2;
+		if (inGame && !busy && !ship.dead) autosave();
 	}, AUTOSAVE_INTERVAL);
+
+	if (initialMap || hasInitialSeed) {
+		// Shared link: go straight to New Game with that world filled in
+		openMenu('main');
+		openPanel('new-game');
+		if (initialMap) mapModeSelect.value = initialMap;
+		if (mapModeSelect.selectedIndex === -1) mapModeSelect.value = 'procedural';
+		if (hasInitialSeed) seedInput.value = WORLD_SEED;
+		updateSeedSectionVisibility();
+	} else {
+		openMenu('splash');
+	}
 
 	requestAnimationFrame(loop);
 }
 
 // --- Autosave notification ---
 let autosaveNotifyTime = 0;
+let autosaveNotice = '';
+
+// --- Title screen background ---
+
+function drawTitleBackground(now) {
+	const cx = canvas.width / 2;
+	const cy = canvas.height / 2;
+	const camera = { x: now * 0.02, y: 0 };
+	ctx.fillStyle = '#000';
+	ctx.fillRect(0, 0, canvas.width, canvas.height);
+	renderNebulae(ctx, cx, cy, clouds, camera);
+	renderStars(ctx, cx, cy, starLayers, camera);
+}
 
 // --- Main draw ---
 
@@ -792,7 +788,7 @@ function draw() {
 		ctx.font = '11px "Courier New", monospace';
 		ctx.textAlign = 'right';
 		ctx.fillStyle = `rgba(180,200,220,${alpha * 0.5})`;
-		ctx.fillText('saved', canvas.width - 16, canvas.height - 16);
+		ctx.fillText(autosaveNotice, canvas.width - 16, canvas.height - 16);
 		ctx.textAlign = 'start';
 		autosaveNotifyTime -= 1 / 60; // approximate frame-based decay
 	}
@@ -812,8 +808,8 @@ function syncGameOver() {
 		if (show) {
 			deathCauseEl.textContent = ship.deathCause;
 			deathStatus.textContent = '';
-			deathLoadBtn.disabled = !localStorage.getItem(currentSaveKey());
-			deathLoadBtn.title = deathLoadBtn.disabled ? 'No save for this world' : '';
+			deathLoadBtn.disabled = !hasSave(saveKey);
+			deathLoadBtn.title = deathLoadBtn.disabled ? 'No save for this game' : '';
 		}
 	}
 	if (show) gameOverEl.style.opacity = Math.min(1, (ship.deathTime - 0.8) / 0.5);
@@ -833,17 +829,25 @@ deathRestartBtn.addEventListener('click', () => {
 
 deathLoadBtn.addEventListener('click', async () => {
 	deathLoadBtn.blur();
-	const loaded = await loadGame(true);
-	if (!loaded) {
+	if (busy) return;
+	const error = await loadGame(saveKey);
+	if (error) {
 		deathStatus.textContent = 'Load failed.';
 		deathStatus.style.color = 'rgba(255,100,100,0.8)';
 	}
 });
 
-// Sync menu visibility with state each frame
-let wasMenuOpen = false;
-
 function loop(now) {
+	requestAnimationFrame(loop);
+
+	if (!inGame) {
+		syncGameOver();
+		consumeWheelDelta();
+		for (const k in justPressed) delete justPressed[k];
+		drawTitleBackground(now);
+		return;
+	}
+
 	// Check for rename request
 	if (ship.renameStationPending) {
 		ship.renameStationPending = false;
@@ -853,14 +857,10 @@ function loop(now) {
 	update(now, canvas, speedEl);
 	syncGameOver();
 
-	if (menuOpen !== wasMenuOpen) {
-		if (menuOpen) showMenu();
-		else hideMenu();
-		wasMenuOpen = menuOpen;
-	}
+	// update() asks for the pause menu on Escape
+	if (menuOpen && !isMenuVisible()) openMenu('pause');
 
 	draw();
-	requestAnimationFrame(loop);
 }
 
 init();
