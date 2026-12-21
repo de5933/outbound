@@ -1,4 +1,5 @@
 import { GRAVITY_RANGE_MULT } from '../constants.js';
+import { drawUpright } from '../camera.js';
 
 const PLANET_PREFIXES = [
 	'Aether', 'Borea', 'Calyx', 'Draco', 'Elysia', 'Ferox', 'Glacis',
@@ -76,7 +77,7 @@ export function renderPlanet(ctx, sx, sy, obj, ship) {
 	}
 	ctx.restore();
 
-	// Name label (drawn after restore so it's not rotated)
+	// Name label
 	if (obj.name) {
 		// Parse planet color for label tint
 		const cm = obj.color1.match(/(\d+),\s*(\d+),\s*(\d+)/);
@@ -91,7 +92,7 @@ export function renderPlanet(ctx, sx, sy, obj, ship) {
 		}
 		ctx.font = '11px "Courier New", monospace';
 		ctx.textAlign = 'center';
-		ctx.fillText(obj.name, sx, sy - obj.radius - 10);
+		drawUpright(ctx, sx, sy, () => ctx.fillText(obj.name, 0, -obj.radius - 10));
 		ctx.textAlign = 'start';
 	}
 }

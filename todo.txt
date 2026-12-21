@@ -1,5 +1,5 @@
 [X] Save game to local storage
-[ ] Lock camera rotation to the ship (rotate the map instead)
+[x] Lock camera rotation to the ship (rotate the map instead)
 [x] Icons for minerals
 [x] Icons for cargo
 [x] Science bug: If there is a station in a non-loaded chunk, the ship will try to gather science from the planet and then halt once the station appears. 
@@ -8,7 +8,7 @@
 	They collect minerals automatically.
 	Their collected minerals go toward their mineral upgrade requirements. 
 	Once the mineral requirements are met, they accumulate a limited amount of additional minerals that the player can pick up.
-[ ] Balance science and mineral requirements. 
+[x] Balance science and mineral requirements. 
 	Right now, minerals are much easier to get than science.
 [x] More features for station upgrades
 [x] Don't let stations produce cargo that delivers to themselves
@@ -27,7 +27,7 @@
 [x] Fix station names
 [x] Include station distance on package entries
 [x] When picking up cargo from a station, show a submenu with each type of cargo broken down by destination
-[ ] Interstellar travel. 
+[x] Interstellar travel. 
 	Once a station levels up enough it produces a starship component.
 	A starship is assembled using multiple components that must be produced at different stations.
 	The starship components are "Structure", "Collector", "Engine", and "Shielding". 
@@ -51,8 +51,12 @@
     Allow multiple saves per type. For instance, the player can start as many new "Solar System" games as they like, and they can be saved separately. The map/seed is just a property of the game save set on creation.
 [x] WSAD navigation in the main menu and pause menu
 [x] Move the ISS south of Earth in the Solar System maps so it's easier to dock
-[ ] Starship salvage bug: Salvaging gives a Station Core but doesn't remove the starship, so the player can reattach it and still leave the system. 
-[ ] Clean up icons. The dimensions and colors of the mineral and science icons don't look right. 
+[x] Starship salvage bug: Salvaging gives a Station Core but doesn't remove the starship, so the player can reattach it and still leave the system. 
+[x] Clean up icons. The dimensions and colors of the mineral and science icons don't look right.
+[x] Only take damage from debris fields when moving through them. Faster movement causes more damage. Same rule for asteroids. 
+[x] When directly on top of an asteroid, no minerals are collected. Fix this. 
+[x] When upgrading hold space, the new space should be empty. It appears to be full of minerals. 
+[x] When science is handed in to a station it produces "Research". The amount of research per unit of science is proportional to how far away the science's source planet is from the station. The icon for research is an atom (like the React logo).
 
 [x] Update the station menu to place some items in submenus. Follow this structure:
 Services

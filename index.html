@@ -40,7 +40,7 @@
             <div class="menu-divider"></div>
             <div class="menu-section">
                 <label for="map-mode">Map</label>
-                <select id="map-mode">
+                <select id="map-mode" class="menu-select">
                     <option value="procedural">Procedural</option>
                     <option value="solar-system">Solar System</option>
                     <option value="solar-system-moons">Solar System (with Moons)</option>
@@ -81,12 +81,29 @@
                     <span>Ideal Rocket Mode</span>
                 </label>
             </div>
+            <div class="menu-section">
+                <label class="toggle-row">
+                    <input type="checkbox" id="rotate-with-ship-toggle">
+                    <span>Rotate with Ship</span>
+                </label>
+            </div>
+            <div class="menu-section">
+                <label for="ui-scale">UI Scale</label>
+                <select id="ui-scale" class="menu-select">
+                    <option value="0.75">75%</option>
+                    <option value="1">100%</option>
+                    <option value="1.25">125%</option>
+                    <option value="1.5">150%</option>
+                    <option value="1.75">175%</option>
+                    <option value="2">200%</option>
+                </select>
+            </div>
             <button class="menu-btn back-btn">Back</button>
         </div>
         <div class="menu-panel hidden" data-panel="help">
             <h1>HOW TO PLAY</h1>
             <div class="menu-divider"></div>
-            <p class="help-text">Gather science near planets and minerals near asteroids and debris. Give them to stations to level them up. Dock to refuel and restock oxygen before you run out.</p>
+            <p class="help-text">Gather science near planets and minerals near asteroids and debris. Give them to stations to level them up. Stations turn science into research, and the farther it has travelled, the more research it makes. Ease through asteroids and debris: hitting them at speed damages the hull. Dock to refuel and restock oxygen before you run out.</p>
             <div class="controls-grid">
                 <span class="key">W A S D</span><span>RCS Thrusters</span>
                 <span class="key">Q / E</span><span>Rotate</span>
@@ -110,7 +127,7 @@
             <div class="menu-divider"></div>
             <div id="death-cause"></div>
             <div id="death-buttons" class="menu-buttons hidden">
-                <button id="death-restart-btn">Restart</button>
+                <button id="death-respawn-btn">Respawn</button>
                 <button id="death-load-btn">Load</button>
             </div>
             <div id="death-status" class="menu-hint"></div>

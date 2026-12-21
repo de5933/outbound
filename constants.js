@@ -10,6 +10,7 @@ export const CARGO_MASS = 0.01;          // mass per unit of cargo or minerals (
 export const RCS_FORCE = 120;
 export const RCS_TORQUE = 5;
 export const MAIN_DRIVE_FORCE = 400;
+export const AUTO_FLIP_MAX_SPIN = 3; // rad/s, fastest auto flip will turn the ship
 
 // Gravity
 export const GRAVITY_STRENGTH = 512;
@@ -21,8 +22,11 @@ export const PLANET_DPS_DEPTH = 512;
 export const PLANET_DRAG_BASE = 2;
 export const PLANET_DRAG_DEPTH = 12;
 
-// Debris damage
-export const DEBRIS_DPS = 8;
+// Debris & asteroid impact damage — grows with the square of speed, so drifting slowly through is harmless
+export const IMPACT_SAFE_SPEED = 30; // no damage at or below this speed
+export const IMPACT_REF_SPEED = 200; // speed at which the rates below apply
+export const DEBRIS_IMPACT_DPS = 8; // per piece touched
+export const ASTEROID_IMPACT_DPS = 40;
 
 // Fuel
 export const FUEL_MAX = 100;
@@ -55,20 +59,21 @@ export const CLOUD_HUES = [
 	[60, 40, 20], // amber
 ];
 
-// Station leveling — requires both science AND minerals to level up
-// Each entry is [scienceNeeded, mineralsNeeded] for level 2, 3, 4, ...
+// Station leveling — requires both research AND minerals to level up.
+// Minerals are quicker to gather than research, so more of them are needed.
+// Each entry is [researchNeeded, mineralsNeeded] for level 2, 3, 4, ...
 export const STATION_LEVEL_REQS = [
-	[50, 30], // Lv 1 → 2
-	[120, 80], // Lv 2 → 3
-	[250, 180], // Lv 3 → 4
-	[500, 350], // Lv 4 → 5
-	[800, 600], // Lv 5 → 6
-	[1200, 900], // Lv 6 → 7
-	[1800, 1400], // Lv 7 → 8
-	[2500, 2000], // Lv 8 → 9
-	[3500, 3000], // Lv 9 → 10
+	[30, 50], // Lv 1 → 2
+	[80, 120], // Lv 2 → 3
+	[180, 250], // Lv 3 → 4
+	[350, 500], // Lv 4 → 5
+	[600, 800], // Lv 5 → 6
+	[900, 1200], // Lv 6 → 7
+	[1400, 1800], // Lv 7 → 8
+	[2000, 2500], // Lv 8 → 9
+	[3000, 3500], // Lv 9 → 10
 ];
-export const STATION_VOLUNTEER_AMOUNT = 2; // science + minerals gained per volunteer action
+export const STATION_VOLUNTEER_AMOUNT = 2; // research + minerals gained per volunteer action
 export const STATION_HULL_REPAIR_LV = 2; // level required for hull repair
 export const STATION_HULL_REPAIR_RATE = 8; // HP/s
 export const STATION_REMOTE_REFUEL_LV = 3; // level required for proximity refueling
@@ -76,6 +81,10 @@ export const STATION_REMOTE_O2_LV = 4; // level required for proximity life supp
 
 // Science
 export const SCIENCE_COLLECT_RATE = 5; // max units/s at planet surface
+
+// Research — made from science at a station: research = science * distance to its planet / this
+export const RESEARCH_DIST_SCALE = 2000;
+export const RESEARCH_INTERSTELLAR_DIST = 24000; // distance used for science from another star system
 
 // Minerals
 export const MINERAL_COLLECT_RATE = 3; // max units/s at asteroid surface
@@ -94,7 +103,7 @@ export const CARGO_LEVEL_MULT = 3; // additional cargo per station level
 export const CARGO_MAX_DESTS_BASE = 1; // max destinations at level 1
 export const CARGO_MAX_DESTS_PER_LV = 1; // additional destinations per level
 export const CARGO_DELIVERY_DIST_SCALE = 3000; // distance for 1x bonus on delivery reward
-export const CARGO_DELIVERY_BASE_SCI = 5; // base science reward per delivery
+export const CARGO_DELIVERY_BASE_RESEARCH = 5; // base research reward per delivery
 export const CARGO_DELIVERY_BASE_MIN = 5; // base minerals reward per delivery
 
 // Station Core
@@ -187,8 +196,8 @@ export const STARSHIP_COMPONENT_TYPES = [
 	'Engine',
 	'Shielding',
 ];
-export const STARSHIP_COMPONENT_COST_SCI = 500;
-export const STARSHIP_COMPONENT_COST_MIN = 400;
+export const STARSHIP_COMPONENT_COST_RESEARCH = 400;
+export const STARSHIP_COMPONENT_COST_MIN = 500;
 
 // Interstellar Physics
 export const INTERSTELLAR_THRUST = 20;
@@ -215,10 +224,21 @@ export const SYSTEM_COMPANION_MAX_DIST = 6000;  // max orbit radius for companio
 // Text color — base RGB used for all rendered text
 export const TEXT_COLOR = [180, 200, 220];
 
+// Camera ("Rotate with Ship" mode)
+export const CAMERA_SMOOTH_TIME = 0.3; // seconds the camera trails the ship's rotation by; higher is smoother
+export const CAMERA_MAX_LAG = Math.PI / 3; // the ship never leans further than this from pointing up
+
+// UI scale
+export const UI_MIN_VIEW_WIDTH = 380; // the scale is held back in small windows so the UI has at least
+export const UI_MIN_VIEW_HEIGHT = 420; // this much room, in unscaled pixels, and in-game menus fit
+
 // HUD
 export const MINIMAP_SIZE = 160;
 export const MINIMAP_PADDING = 16;
 export const MINIMAP_RANGE = 3000;
+export const STATION_ARROW_SIZE = 6;           // half the length of the arrows pointing to off-screen stations
+export const STATION_ARROW_MARGIN = 10;        // from the arrow's center to the screen edge; keeps clear of the HUD
+export const STATION_ARROW_FADE_DIST = 12000;  // stations at least this far away get the dimmest arrow
 export const HB_WIDTH = 200;
 export const HB_HEIGHT = 10;
 export const VELOCITY_LINE_MAX = 300;

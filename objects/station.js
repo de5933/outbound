@@ -3,14 +3,18 @@ import {
 	FUEL_MAX, LIFE_SUPPORT_MAX,
 	CARGO_CAPACITY, CARGO_BASE_PER_DEST, CARGO_LEVEL_MULT,
 	CARGO_MAX_DESTS_BASE, CARGO_MAX_DESTS_PER_LV,
-	CARGO_DELIVERY_DIST_SCALE, CARGO_DELIVERY_BASE_SCI, CARGO_DELIVERY_BASE_MIN,
+	CARGO_DELIVERY_DIST_SCALE, CARGO_DELIVERY_BASE_RESEARCH, CARGO_DELIVERY_BASE_MIN,
 	STATION_HULL_REPAIR_LV, STATION_REMOTE_REFUEL_LV, STATION_REMOTE_O2_LV,
 	STATION_MINERAL_CAP_BASE, STATION_MINERAL_CAP_PER_LV,
 	SHIP_UPGRADES,
 	STARSHIP_COMPONENT_MIN_LEVEL, STARSHIP_COMPONENT_TYPES,
-	STARSHIP_COMPONENT_COST_SCI, STARSHIP_COMPONENT_COST_MIN,
+	STARSHIP_COMPONENT_COST_RESEARCH, STARSHIP_COMPONENT_COST_MIN,
+	RESEARCH_DIST_SCALE, RESEARCH_INTERSTELLAR_DIST,
 	SHIP_DRY_MASS, FUEL_MASS, CARGO_MASS, RAMJET_MASS,
 } from '../constants.js';
+import { universe } from '../state.js';
+import { drawUpright } from '../camera.js';
+import { drawAtom, drawGem, MINERAL_COLOR, RESEARCH_COLOR } from '../icons.js';
 
 let STATION_PREFIXES = [];
 fetch('station-prefixes.json').then(r => r.json()).then(data => { STATION_PREFIXES = data; });
@@ -28,7 +32,7 @@ const DESIGNATORS = [
 	'Iota', 'Kappa', 'Lambda', 'Sigma', 'Tau', 'Omega', 'Rho', 'Phi',
 ];
 
-/** Get the science and minerals required to reach the next level. Returns [science, minerals] or null if max. */
+/** Get the research and minerals required to reach the next level. Returns [research, minerals] or null if max. */
 export function levelReqs(level) {
 	const idx = level - 1; // level 1 needs index 0 to reach level 2
 	if (idx < 0 || idx >= STATION_LEVEL_REQS.length) return null;
@@ -39,9 +43,9 @@ export function levelReqs(level) {
 export function tryLevelUp(station) {
 	const reqs = levelReqs(station.level);
 	if (!reqs) return false;
-	const [sciNeeded, minNeeded] = reqs;
-	if (station.storedScience >= sciNeeded && station.storedMinerals >= minNeeded) {
-		station.storedScience -= sciNeeded;
+	const [resNeeded, minNeeded] = reqs;
+	if (station.storedResearch >= resNeeded && station.storedMinerals >= minNeeded) {
+		station.storedResearch -= resNeeded;
 		station.storedMinerals -= minNeeded;
 		station.level++;
 		// Award a station core on each level-up at or above the core threshold
@@ -201,10 +205,10 @@ function deliverableAmount(ship, station) {
 	return total;
 }
 
-/** Deliver all cargo destined for this station. Returns { science, minerals } awarded. */
+/** Deliver all cargo destined for this station. Returns { research, minerals } awarded. */
 export function deliverCargo(ship, station) {
 	const sid = station.id || stationId(station.x, station.y);
-	let totalSci = 0;
+	let totalRes = 0;
 	let totalMin = 0;
 	const remaining = [];
 	for (const c of ship.cargo) {
@@ -212,19 +216,19 @@ export function deliverCargo(ship, station) {
 			// Distance is from origin station to destination
 			const dist = Math.sqrt((c.originX - station.x) ** 2 + (c.originY - station.y) ** 2);
 			const distMult = 1 + dist / CARGO_DELIVERY_DIST_SCALE;
-			const sci = Math.floor(CARGO_DELIVERY_BASE_SCI * c.amount * distMult * (0.8 + Math.random() * 0.4));
+			const res = Math.floor(CARGO_DELIVERY_BASE_RESEARCH * c.amount * distMult * (0.8 + Math.random() * 0.4));
 			const min = Math.floor(CARGO_DELIVERY_BASE_MIN * c.amount * distMult * (0.8 + Math.random() * 0.4));
-			totalSci += sci;
+			totalRes += res;
 			totalMin += min;
 		} else {
 			remaining.push(c);
 		}
 	}
 	ship.cargo = remaining;
-	station.storedScience += totalSci;
+	station.storedResearch += totalRes;
 	station.storedMinerals += totalMin;
 	tryLevelUp(station);
-	return { science: totalSci, minerals: totalMin };
+	return { research: totalRes, minerals: totalMin };
 }
 
 /** Pick up a single cargo item by index, or all if index is 'all'. Returns amount picked up. */
@@ -332,7 +336,7 @@ function getUpgradeItems(station, ship) {
 		} else if (count >= max) {
 			status = `${count}/${max} Max`;
 		} else {
-			status = `${count}/${max} \u00B7 ${cost}`;
+			status = `${count}/${max}`;
 		}
 
 		return {
@@ -340,6 +344,8 @@ function getUpgradeItems(station, ship) {
 			name: u.name,
 			status,
 			active: level >= u.minLevel,
+			costs: { minerals: cost },
+			showCosts: level >= u.minLevel && count < max,
 			selectable: level >= u.minLevel && count < max && canAfford,
 			upgDef: u,
 		};
@@ -387,13 +393,15 @@ export function getStationMenuItems(station, ship) {
 			{ id: 'remote-refuel', name: 'Remote Refuel', status: level >= STATION_REMOTE_REFUEL_LV ? 'Active' : `Lv ${STATION_REMOTE_REFUEL_LV}`, active: level >= STATION_REMOTE_REFUEL_LV, selectable: false },
 			{ id: 'remote-o2', name: 'Remote O\u2082', status: level >= STATION_REMOTE_O2_LV ? 'Active' : `Lv ${STATION_REMOTE_O2_LV}`, active: level >= STATION_REMOTE_O2_LV, selectable: false },
 		]},
-		{ id: 'volunteer', name: 'Volunteer Work', status: `+${STATION_VOLUNTEER_AMOUNT} Sci/Min`, active: true, selectable: true },
+		{ id: 'volunteer', name: 'Volunteer Work', status: `+${STATION_VOLUNTEER_AMOUNT} Res/Min`, active: true, selectable: true },
 		{ id: 'cat-science', name: 'Science', selectable: true, isCategory: true, items: [
 			{ id: 'collect-science', name: 'Collect Science', status: stationScienceSummary(station), active: hasStationScience(station), selectable: hasStationScience(station) },
-			{ id: 'give-science', name: 'Give Science', status: scienceSummary(ship, station), active: hasScienceToGive(ship, station), selectable: hasScienceToGive(ship, station) },
+			{ id: 'give-science', name: 'Give Science', status: scienceSummary(ship, station), showResearchIcon: hasScienceToGive(ship, station), active: hasScienceToGive(ship, station), selectable: hasScienceToGive(ship, station) },
 		]},
 		{ id: 'cat-minerals', name: 'Minerals', selectable: true, isCategory: true, items: [
-			{ id: 'collect-minerals', name: 'Collect Minerals', status: minedMineralsSummary(station), active: hasMinedMinerals(station), selectable: hasMinedMinerals(station) && shipCargoFree(ship) > 0 },
+			// Only stations on an asteroid mine a surplus. It is listed first, as taking it costs no level progress.
+			...(station.onAsteroid ? [{ id: 'collect-surplus', name: 'Collect Surplus', status: minedMineralsSummary(station), active: hasMinedMinerals(station), selectable: hasMinedMinerals(station) && shipCargoFree(ship) >= 1 }] : []),
+			{ id: 'collect-minerals', name: 'Collect Minerals', status: storedMineralsSummary(station, ship), active: station.storedMinerals >= 1, selectable: station.storedMinerals >= 1 && shipCargoFree(ship) >= 1 },
 			{ id: 'give-minerals', name: 'Give Minerals', status: mineralsSummary(ship), active: ship.minerals > 0, selectable: ship.minerals > 0 },
 		]},
 		{ id: 'cat-cargo', name: 'Cargo', selectable: true, isCategory: true, items: [
@@ -418,7 +426,7 @@ export function getStationMenuItems(station, ship) {
 	const comps = ship.starshipComponents || {};
 	const compItems = STARSHIP_COMPONENT_TYPES.map(compType => {
 		const carried = comps[compType];
-		const costMet = station.storedScience >= STARSHIP_COMPONENT_COST_SCI && station.storedMinerals >= STARSHIP_COMPONENT_COST_MIN;
+		const costMet = station.storedResearch >= STARSHIP_COMPONENT_COST_RESEARCH && station.storedMinerals >= STARSHIP_COMPONENT_COST_MIN;
 		let status, selectable;
 		if (level < STARSHIP_COMPONENT_MIN_LEVEL) {
 			status = `Lv ${STARSHIP_COMPONENT_MIN_LEVEL}`;
@@ -430,7 +438,7 @@ export function getStationMenuItems(station, ship) {
 			status = 'Carried';
 			selectable = false;
 		} else {
-			status = `${STARSHIP_COMPONENT_COST_SCI}  +  ${STARSHIP_COMPONENT_COST_MIN}`;
+			status = '';
 			selectable = costMet;
 		}
 		return {
@@ -439,7 +447,8 @@ export function getStationMenuItems(station, ship) {
 			status,
 			active: level >= STARSHIP_COMPONENT_MIN_LEVEL && !station.componentSold,
 			selectable,
-			showCostIcons: !carried && !station.componentSold && level >= STARSHIP_COMPONENT_MIN_LEVEL,
+			costs: { research: STARSHIP_COMPONENT_COST_RESEARCH, minerals: STARSHIP_COMPONENT_COST_MIN },
+			showCosts: !carried && !station.componentSold && level >= STARSHIP_COMPONENT_MIN_LEVEL,
 		};
 	});
 	items.push({
@@ -502,7 +511,7 @@ export function collectStationScienceEntry(station, ship, key) {
 	if (!entry || entry.amount < 1) return 0;
 	const take = Math.floor(entry.amount);
 	if (!ship.science[key]) {
-		ship.science[key] = { amount: 0, planetName: entry.planetName, planetX: entry.planetX, planetY: entry.planetY, planetColor: entry.planetColor };
+		ship.science[key] = { amount: 0, planetName: entry.planetName, planetX: entry.planetX, planetY: entry.planetY, planetColor: entry.planetColor, systemSeed: entry.systemSeed };
 	}
 	ship.science[key].amount += take;
 	entry.amount -= take;
@@ -519,7 +528,7 @@ export function collectStationScience(station, ship) {
 			const take = Math.floor(entry.amount);
 			if (take <= 0) continue;
 			if (!ship.science[key]) {
-				ship.science[key] = { amount: 0, planetName: entry.planetName, planetX: entry.planetX, planetY: entry.planetY, planetColor: entry.planetColor };
+				ship.science[key] = { amount: 0, planetName: entry.planetName, planetX: entry.planetX, planetY: entry.planetY, planetColor: entry.planetColor, systemSeed: entry.systemSeed };
 			}
 			ship.science[key].amount += take;
 			collected += take;
@@ -542,21 +551,30 @@ function stationCollectsScience(station, key) {
 	return station.science && key in station.science;
 }
 
+/** Research this station makes from each unit of science: proportional to how far away its planet is. */
+export function researchPerScience(station, entry) {
+	const elsewhere = entry.systemSeed != null && entry.systemSeed !== universe.currentSystemSeed;
+	const dist = elsewhere
+		? RESEARCH_INTERSTELLAR_DIST
+		: Math.hypot(entry.planetX - station.x, entry.planetY - station.y);
+	return dist / RESEARCH_DIST_SCALE;
+}
+
 /** Short summary for the give-science menu item status. */
 function scienceSummary(ship, station) {
 	if (!hasScienceToGive(ship, station)) return 'None';
 	let total = 0;
 	for (const key in ship.science) {
 		if (ship.science[key].amount > 0 && !stationCollectsScience(station, key)) {
-			total += ship.science[key].amount;
+			total += ship.science[key].amount * researchPerScience(station, ship.science[key]);
 		}
 	}
-	return `${Math.floor(total)} units`;
+	return `${Math.floor(total)}`;
 }
 
 /** Check if an asteroid station has mined minerals available for pickup. */
 function hasMinedMinerals(station) {
-	return station.onAsteroid && (station.minedMinerals || 0) > 0;
+	return station.onAsteroid && (station.minedMinerals || 0) >= 1;
 }
 
 /** Summary of mined minerals available at an asteroid station. */
@@ -566,14 +584,22 @@ function minedMineralsSummary(station) {
 	return `${Math.floor(station.minedMinerals)}/${cap}`;
 }
 
-/** Transfer mined minerals from an asteroid station to the ship. */
-export function collectStationMinerals(station, ship) {
-	if (!station.minedMinerals || station.minedMinerals <= 0) return 0;
-	const free = shipCargoFree(ship);
-	const take = Math.floor(Math.min(station.minedMinerals, free));
+/** Short summary of the minerals in a station's level progress. */
+function storedMineralsSummary(station, ship) {
+	if (station.storedMinerals < 1) return 'None';
+	if (shipCargoFree(ship) < 1) return 'Hold Full';
+	return `${Math.floor(station.storedMinerals)} units`;
+}
+
+/**
+ * Move as many whole minerals as fit from a station to the ship: from its mined surplus ('minedMinerals')
+ * or from its level progress ('storedMinerals'). Returns the amount moved.
+ */
+export function collectStationMinerals(station, ship, source) {
+	const take = Math.floor(Math.min(station[source] || 0, shipCargoFree(ship)));
 	if (take <= 0) return 0;
 	ship.minerals += take;
-	station.minedMinerals -= take;
+	station[source] -= take;
 	return take;
 }
 
@@ -610,27 +636,27 @@ export function getScienceEntries(ship, station) {
 	return entries;
 }
 
-/** Give science from a specific entry (or all) to a station.
- *  Skips science the station already collects from nearby planets. */
+/** Give science from a specific entry (or all) to a station, which turns it into research.
+ *  Skips science the station already collects from nearby planets. Returns the research made. */
 export function giveScience(ship, station, key) {
-	let given = 0;
+	let research = 0;
 	if (key === 'all') {
 		for (const k in ship.science) {
 			const entry = ship.science[k];
 			if (entry.amount > 0 && !stationCollectsScience(station, k)) {
-				given += entry.amount;
+				research += entry.amount * researchPerScience(station, entry);
 				entry.amount = 0;
 			}
 		}
 	} else {
 		const entry = ship.science[key];
 		if (!entry || entry.amount <= 0 || stationCollectsScience(station, key)) return 0;
-		given = entry.amount;
+		research = entry.amount * researchPerScience(station, entry);
 		entry.amount = 0;
 	}
-	station.storedScience += Math.floor(given);
+	station.storedResearch += research;
 	tryLevelUp(station);
-	return given;
+	return research;
 }
 
 /** Give all minerals from ship to station. */
@@ -653,7 +679,7 @@ export function executeMenuItem(itemId, station, ship) {
 			}
 			return false;
 		case 'volunteer':
-			station.storedScience += STATION_VOLUNTEER_AMOUNT;
+			station.storedResearch += STATION_VOLUNTEER_AMOUNT;
 			station.storedMinerals += STATION_VOLUNTEER_AMOUNT;
 			tryLevelUp(station);
 			return true;
@@ -661,9 +687,10 @@ export function executeMenuItem(itemId, station, ship) {
 			ship.collectScienceMenuOpen = true;
 			ship.collectScienceMenuIndex = 0;
 			return true;
+		case 'collect-surplus':
+			return collectStationMinerals(station, ship, 'minedMinerals') > 0;
 		case 'collect-minerals':
-			collectStationMinerals(station, ship);
-			return true;
+			return collectStationMinerals(station, ship, 'storedMinerals') > 0;
 		case 'give-science':
 			ship.scienceMenuOpen = true;
 			ship.scienceMenuIndex = 0;
@@ -695,9 +722,9 @@ export function executeMenuItem(itemId, station, ship) {
 				if (!ship.starshipComponents) ship.starshipComponents = { Structure: false, Collector: false, Engine: false, Shielding: false };
 				if (!ship.starshipComponents[compType]
 					&& !station.componentSold
-					&& station.storedScience >= STARSHIP_COMPONENT_COST_SCI
+					&& station.storedResearch >= STARSHIP_COMPONENT_COST_RESEARCH
 					&& station.storedMinerals >= STARSHIP_COMPONENT_COST_MIN) {
-					station.storedScience -= STARSHIP_COMPONENT_COST_SCI;
+					station.storedResearch -= STARSHIP_COMPONENT_COST_RESEARCH;
 					station.storedMinerals -= STARSHIP_COMPONENT_COST_MIN;
 					ship.starshipComponents[compType] = true;
 					station.componentSold = true;
@@ -716,10 +743,14 @@ export function executeMenuItem(itemId, station, ship) {
 
 // ── Rendering ──────────────────────────────────────────────
 
+/** Size a station is drawn at; it grows with level. */
+export function stationDrawSize(station) {
+	return station.baseSize * (1 + ((station.level || 1) - 1) * 0.08);
+}
+
 export function renderStation(ctx, sx, sy, obj, gameTime) {
 	const level = obj.level || 1;
-	const sizeGrowth = 1 + (level - 1) * 0.08;
-	const effectiveSize = obj.baseSize * sizeGrowth;
+	const effectiveSize = stationDrawSize(obj);
 
 	const brightnessBoost = Math.min(60, (level - 1) * 12);
 	const r = Math.min(255, obj.baseColor[0] + brightnessBoost);
@@ -917,45 +948,42 @@ export function renderStation(ctx, sx, sy, obj, gameTime) {
 
 	ctx.restore();
 
-	// Name label + level badge
-	ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
-	ctx.font = '11px "Courier New", monospace';
-	ctx.textAlign = 'center';
-	const label = level > 1 ? `${obj.name} [Lv${level}]` : obj.name;
-	ctx.fillText(label, sx, sy - effectiveSize - 10);
+	// Name label + level badge, then level-up progress. Kept upright, with the station at the origin.
+	drawUpright(ctx, sx, sy, () => {
+		ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
+		ctx.font = '11px "Courier New", monospace';
+		ctx.textAlign = 'center';
+		const label = level > 1 ? `${obj.name} [Lv${level}]` : obj.name;
+		ctx.fillText(label, 0, -effectiveSize - 15);
 
-	// Level-up progress pips: science (blue) and minerals (orange)
-	const reqs = levelReqs(level);
-	if (reqs) {
-		const [sciNeeded, minNeeded] = reqs;
-		const sciProgress = Math.min(1, obj.storedScience / sciNeeded);
-		const minProgress = Math.min(1, obj.storedMinerals / minNeeded);
-		const pipCount = 5;
-		const pipSpacing = 5;
-		const totalW = (pipCount * 2 + 1) * pipSpacing;
-		const startX = sx - totalW / 2;
-		const pipY = sy - effectiveSize - 2;
-
-		// Science pips (left group)
-		for (let p = 0; p < pipCount; p++) {
-			const filled = p / pipCount < sciProgress;
-			ctx.fillStyle = filled ? 'rgba(100,180,255,0.8)' : 'rgba(80,100,120,0.4)';
-			ctx.beginPath();
-			ctx.arc(startX + p * pipSpacing, pipY, 1.5, 0, Math.PI * 2);
-			ctx.fill();
+		// Level-up progress: research on the left, minerals on the right. Filled steps are icons, empty ones dots.
+		const reqs = levelReqs(level);
+		if (reqs) {
+			const [resNeeded, minNeeded] = reqs;
+			const pipCount = 5;
+			const pipSpacing = 11;
+			const groupGap = 7;
+			const pipY = -effectiveSize - 5;
+			const drawPips = (startX, progress, drawIcon, color) => {
+				for (let p = 0; p < pipCount; p++) {
+					const x = startX + p * pipSpacing;
+					if (p / pipCount < progress) {
+						drawIcon(ctx, x, pipY, 10, color, 0.9);
+					} else {
+						ctx.fillStyle = 'rgba(120,140,160,0.7)';
+						ctx.beginPath();
+						ctx.arc(x, pipY, 1.5, 0, Math.PI * 2);
+						ctx.fill();
+					}
+				}
+			};
+			const innerX = (pipSpacing + groupGap) / 2; // from the center to the nearest pip of each group
+			drawPips(-innerX - (pipCount - 1) * pipSpacing, obj.storedResearch / resNeeded, drawAtom, RESEARCH_COLOR);
+			drawPips(innerX, obj.storedMinerals / minNeeded, drawGem, MINERAL_COLOR);
 		}
-		// Minerals pips (right group)
-		const oreStartX = startX + (pipCount + 1) * pipSpacing;
-		for (let p = 0; p < pipCount; p++) {
-			const filled = p / pipCount < minProgress;
-			ctx.fillStyle = filled ? 'rgba(220,160,60,0.8)' : 'rgba(80,100,120,0.4)';
-			ctx.beginPath();
-			ctx.arc(oreStartX + p * pipSpacing, pipY, 1.5, 0, Math.PI * 2);
-			ctx.fill();
-		}
-	}
 
-	ctx.textAlign = 'start';
+		ctx.textAlign = 'start';
+	});
 	obj.size = effectiveSize;
 }
 
@@ -994,7 +1022,7 @@ export function generateStation(rng, wx, wy, angle) {
 		name: `${basePrefix} ${suffix} ${designator}`,
 		// Leveling — resource-based
 		level: 1,
-		storedScience: 0,
+		storedResearch: 0,
 		storedMinerals: 0,
 		coresAvailable: 0,
 		totalDocks: 0,

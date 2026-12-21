@@ -26,8 +26,9 @@ export const ship = {
 	interactStation: null,
 	nearStation: null, // closest station in range
 	menuIndex: 0,     // selected menu item index while docked
-	science: {},      // { "planetKey": { amount, planetName, planetX, planetY } }
+	science: {},      // { "planetKey": { amount, planetName, planetX, planetY, planetColor, systemSeed } }
 	minerals: 0,           // total minerals carried
+	mineralAccum: 0,       // fraction of a unit gathered but not yet in the hold
 	cargo: [],             // [{ destId, destName, destX, destY, originId, originName, originX, originY, amount }]
 	renameStationPending: false,
 	stationSubMenu: null,   // category id when a sub-menu is open (e.g. 'cat-services')
@@ -108,6 +109,9 @@ export const thrusters = {
 	// X kill — reuses the above flags based on velocity
 };
 
+// Stations gathering from a planet or asteroid right now: [{ station, body, color }] — set in update(), read in draw()
+export const stationCollecting = [];
+
 // Explosion particles
 export const explosionParts = [];
 
@@ -121,6 +125,20 @@ export let idealRocketMode = false;
 
 export function setIdealRocketMode(on) {
 	idealRocketMode = on;
+}
+
+// Camera turns with the ship, so the ship points up. Off: the world keeps a fixed orientation.
+export let rotateWithShip = false;
+
+export function setRotateWithShip(on) {
+	rotateWithShip = on;
+}
+
+// Size of the HUD and menus chosen in Settings (1 = normal)
+export let uiScale = 1;
+
+export function setUiScale(scale) {
+	uiScale = Number.isFinite(scale) ? Math.max(0.5, Math.min(3, scale)) : 1;
 }
 
 export let menuOpen = false;
@@ -165,6 +183,7 @@ export function resetShip() {
 	ship.menuIndex = 0;
 	ship.science = {};
 	ship.minerals = 0;
+	ship.mineralAccum = 0;
 	ship.cargo = [];
 	ship.gatheringMinerals = false;
 	ship.inventoryOpen = false;

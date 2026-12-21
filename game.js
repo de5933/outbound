@@ -1,11 +1,16 @@
-import { ship, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode, setIdealRocketMode, resetShip, resetShipTo, resetGameTime, setGameTime, universe, resetUniverse, zoom, setZoom } from './state.js';
-import { CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE } from './constants.js';
+import { ship, stationCollecting, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode, setIdealRocketMode, rotateWithShip, setRotateWithShip, uiScale, setUiScale, resetShip, resetShipTo, resetGameTime, setGameTime, universe, resetUniverse, zoom, setZoom } from './state.js';
+import {
+	CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE, RESEARCH_DIST_SCALE,
+	INTERSTELLAR_STAR_VISIT_RANGE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
+	UI_MIN_VIEW_WIDTH, UI_MIN_VIEW_HEIGHT,
+} from './constants.js';
 import {
 	WORLD_SEED, initialMap, hasInitialSeed, starLayers, clouds, generateChunk, getVisibleObjects,
 	resetWorld, resetWorldPreset, worldMode, presetSpawn, presetName, activePreset,
-	getAllCachedStations, addObjectToWorld, getInterstellarVisibleObjects, getCurrentSystemLayout,
-	getSystemSpawn,
+	getAllCachedStations, getSystemStations, addObjectToWorld, getInterstellarVisibleObjects, getCurrentSystemLayout,
+	getSystemSpawn, savedResearch,
 } from './world.js';
+import { applyCamera, snapCamera, updateCamera, viewHalfExtent } from './camera.js';
 import { update, requestRespawn } from './update.js';
 import { justPressed, consumeWheelDelta } from './input.js';
 import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName } from './saves.js';
@@ -15,7 +20,7 @@ import { generateStarship, renderStarship } from './objects/starship.js';
 import { renderShip, renderTrajectory, renderOrbitalVector, renderDamageFlash, renderDamageTint, renderRefuelLines } from './render-ship.js';
 import { renderNebulae, renderStars, renderSpaceObjects, renderExplosion } from './render-world.js';
 import {
-	renderMinimap, renderHealthBar, renderFuelBar, renderLifeSupportBar,
+	renderMinimap, renderStationArrows, renderHealthBar, renderFuelBar, renderLifeSupportBar,
 	renderGameOver, renderInteractPrompt, renderInteractMenu, renderScienceIndicator,
 	renderScienceCounter, renderInventory, renderStationCoreHUD,
 } from './render-hud.js';
@@ -38,6 +43,8 @@ const quitBtn = document.getElementById('quit-btn');
 const randomSeedBtn = document.getElementById('random-seed-btn');
 const godModeToggle = document.getElementById('god-mode-toggle');
 const idealRocketToggle = document.getElementById('ideal-rocket-toggle');
+const rotateWithShipToggle = document.getElementById('rotate-with-ship-toggle');
+const uiScaleSelect = document.getElementById('ui-scale');
 const mapModeSelect = document.getElementById('map-mode');
 const saveList = document.getElementById('save-list');
 const renameOverlay = document.getElementById('rename-overlay');
@@ -47,7 +54,7 @@ const renameConfirmBtn = document.getElementById('rename-confirm-btn');
 const gameOverEl = document.getElementById('game-over');
 const deathCauseEl = document.getElementById('death-cause');
 const deathButtons = document.getElementById('death-buttons');
-const deathRestartBtn = document.getElementById('death-restart-btn');
+const deathRespawnBtn = document.getElementById('death-respawn-btn');
 const deathLoadBtn = document.getElementById('death-load-btn');
 const deathStatus = document.getElementById('death-status');
 
@@ -64,6 +71,26 @@ function updateHudLabel() {
 function resize() {
 	canvas.width = window.innerWidth;
 	canvas.height = window.innerHeight;
+	document.documentElement.style.setProperty('--ui-scale', fittedUiScale());
+}
+
+/** The UI scale in use: the chosen one, unless that would make the in-game menus too big for the window. */
+function fittedUiScale() {
+	const fit = Math.min(canvas.width / UI_MIN_VIEW_WIDTH, canvas.height / UI_MIN_VIEW_HEIGHT);
+	return Math.min(uiScale, Math.max(1, fit));
+}
+
+/**
+ * Draw HUD elements at the UI scale. `draw` gets the screen size and center in scaled units, which
+ * replace the real ones inside it.
+ */
+function drawUi(draw) {
+	const ui = fittedUiScale();
+	const screen = { width: canvas.width / ui, height: canvas.height / ui };
+	ctx.save();
+	ctx.scale(ui, ui);
+	draw(screen, screen.width / 2, screen.height / 2, ui);
+	ctx.restore();
 }
 resize();
 window.addEventListener('resize', resize);
@@ -83,6 +110,8 @@ function enterGame(key, name) {
 	saveKey = key;
 	saveName = name;
 	inGame = true;
+	stationCollecting.length = 0; // from the previous game
+	snapCamera();
 	// A ?seed= or ?map= link has done its job once a game starts
 	history.replaceState(null, '', location.pathname);
 	hudEl.classList.remove('hidden');
@@ -199,6 +228,8 @@ onPanelShow('pause', () => {
 onPanelShow('settings', () => {
 	godModeToggle.checked = godMode;
 	idealRocketToggle.checked = idealRocketMode;
+	rotateWithShipToggle.checked = rotateWithShip;
+	uiScaleSelect.value = uiScale;
 });
 
 onPanelShow('new-game', () => {
@@ -242,14 +273,20 @@ function loadSettings() {
 		const settings = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
 		setGodMode(!!settings.godMode);
 		setIdealRocketMode(!!settings.idealRocketMode);
+		setRotateWithShip(!!settings.rotateWithShip);
+		setUiScale(settings.uiScale ?? 1);
+		resize();
 	} catch (e) { /* ignore corrupt settings */ }
 }
 
 function saveSettings() {
 	setGodMode(godModeToggle.checked);
 	setIdealRocketMode(idealRocketToggle.checked);
+	setRotateWithShip(rotateWithShipToggle.checked);
+	setUiScale(Number(uiScaleSelect.value));
+	resize();
 	try {
-		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ godMode, idealRocketMode }));
+		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ godMode, idealRocketMode, rotateWithShip, uiScale }));
 	} catch (e) {
 		setMenuStatus('Settings could not be stored: ' + e.message, 'error');
 	}
@@ -257,6 +294,8 @@ function saveSettings() {
 
 godModeToggle.addEventListener('change', saveSettings);
 idealRocketToggle.addEventListener('change', saveSettings);
+rotateWithShipToggle.addEventListener('change', saveSettings);
+uiScaleSelect.addEventListener('change', saveSettings);
 
 // --- Save / Load ---
 
@@ -265,10 +304,10 @@ const AUTOSAVE_INTERVAL = 30000; // auto-save every 30 seconds
 /** Write the current game to its slot. Returns an error message, or null on success. */
 function saveGame() {
 	const stations = getAllCachedStations();
-	// Save all generated stations so level, science, and minerals are preserved
+	// Save all generated stations so level, research, and minerals are preserved
 	const modifiedStations = stations.map(s => ({
 		id: s.id, x: s.x, y: s.y, name: s.name, basePrefix: s.basePrefix,
-		level: s.level, storedScience: s.storedScience, storedMinerals: s.storedMinerals,
+		level: s.level, storedResearch: s.storedResearch, storedMinerals: s.storedMinerals,
 		coresAvailable: s.coresAvailable || 0,
 		componentSold: s.componentSold || false,
 		totalDocks: s.totalDocks, lastVisitTime: s.lastVisitTime,
@@ -400,7 +439,7 @@ async function loadGame(key) {
 					basePrefix: saved.basePrefix,
 					name: saved.name,
 					level: saved.level,
-					storedScience: saved.storedScience,
+					storedResearch: savedResearch(saved),
 					storedMinerals: saved.storedMinerals,
 					coresAvailable: saved.coresAvailable || 0,
 					componentSold: saved.componentSold || false,
@@ -423,7 +462,7 @@ async function loadGame(key) {
 						obj.id = saved.id || `st_${Math.round(saved.x)}_${Math.round(saved.y)}`;
 						obj.level = saved.level;
 						obj.name = saved.name;
-						obj.storedScience = saved.storedScience;
+						obj.storedResearch = savedResearch(saved);
 						obj.storedMinerals = saved.storedMinerals;
 						obj.coresAvailable = saved.coresAvailable || 0;
 						obj.componentSold = saved.componentSold || false;
@@ -440,8 +479,8 @@ async function loadGame(key) {
 			}
 		}
 
-		// Re-create ramjet in the world if it was placed in the current system
-		if (universe.starshipPlaced && universe.mode === 'local') {
+		// Re-create the ramjet if it was left in the current system. An attached one is part of the ship.
+		if (universe.starshipPlaced && !ship.dockedWithRamjet && universe.mode === 'local') {
 			const ramjet = generateStarship(
 				universe.starshipX || 0,
 				universe.starshipY || 0,
@@ -595,11 +634,9 @@ function draw() {
 	ctx.fillStyle = '#000';
 	ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-	// Apply zoom transform for world rendering
+	// Zoom and rotate for world rendering
 	ctx.save();
-	ctx.translate(cx, cy);
-	ctx.scale(z, z);
-	ctx.translate(-cx, -cy);
+	applyCamera(ctx, cx, cy, z);
 
 	if (universe.mode === 'interstellar') {
 		// Interstellar draw — stars only, simplified HUD
@@ -634,39 +671,40 @@ function draw() {
 			ctx.fill();
 		}
 
-		ctx.restore(); // end zoom transform
+		ctx.restore(); // end camera transform
 
-		// Interstellar HUD — velocity and nearest star
-		const vel = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
-		ctx.font = 'bold 14px "Courier New", monospace';
-		ctx.fillStyle = 'rgba(180,200,220,0.8)';
-		ctx.textAlign = 'left';
-		ctx.fillText(`Interstellar Space`, 16, 20);
-		ctx.font = '12px "Courier New", monospace';
-		ctx.fillText(`Velocity: ${vel.toFixed(1)}`, 16, 40);
-		if (universe.nearStar) {
-			const dx = universe.nearStar.x - ship.x;
-			const dy = universe.nearStar.y - ship.y;
-			const dist = Math.sqrt(dx * dx + dy * dy);
-			ctx.fillText(`Nearest: ${universe.nearStar.name} (${Math.floor(dist)})`, 16, 58);
-			if (dist < (universe.nearStar.radius || 30) + 300 && vel < 50) {
-				const pulse = 0.6 + Math.sin(gameTime * 4) * 0.2;
-				ctx.fillStyle = `rgba(180,220,255,${pulse})`;
-				ctx.font = '13px "Courier New", monospace';
-				ctx.textAlign = 'center';
-				ctx.fillText(`[F] Visit ${universe.nearStar.name}`, cx, cy - 50);
-				ctx.textAlign = 'start';
+		drawUi((canvas, cx, cy) => {
+			// Interstellar HUD, below the speed and map/seed lines
+			const vel = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
+			ctx.font = 'bold 14px "Courier New", monospace';
+			ctx.fillStyle = 'rgba(180,200,220,0.8)';
+			ctx.textAlign = 'left';
+			ctx.fillText('Interstellar Space', 16, 80);
+			ctx.font = '12px "Courier New", monospace';
+			if (universe.nearStar) {
+				const dx = universe.nearStar.x - ship.x;
+				const dy = universe.nearStar.y - ship.y;
+				const dist = Math.sqrt(dx * dx + dy * dy);
+				ctx.fillText(`Nearest: ${universe.nearStar.name} (${Math.floor(dist)})`, 16, 98);
+				if (dist < universe.nearStar.radius + INTERSTELLAR_STAR_VISIT_RANGE && vel < INTERSTELLAR_STAR_VISIT_MAX_VEL) {
+					const pulse = 0.6 + Math.sin(gameTime * 4) * 0.2;
+					ctx.fillStyle = `rgba(180,220,255,${pulse})`;
+					ctx.font = '13px "Courier New", monospace';
+					ctx.textAlign = 'center';
+					ctx.fillText(`[F] Visit ${universe.nearStar.name}`, cx, cy - 50);
+					ctx.textAlign = 'start';
+				}
 			}
-		}
 
-		// System label
-		ctx.font = '11px "Courier New", monospace';
-		ctx.fillStyle = 'rgba(180,200,220,0.5)';
-		ctx.textAlign = 'center';
-		ctx.fillText('RAMSCOOP ACTIVE', cx, canvas.height - 20);
-		ctx.textAlign = 'start';
+			// System label
+			ctx.font = '11px "Courier New", monospace';
+			ctx.fillStyle = 'rgba(180,200,220,0.5)';
+			ctx.textAlign = 'center';
+			ctx.fillText('RAMSCOOP ACTIVE', cx, canvas.height - 20);
+			ctx.textAlign = 'start';
 
-		renderInventory(ctx, canvas, ship, gameTime);
+			renderInventory(ctx, canvas, ship, gameTime);
+		});
 	} else {
 		// Normal local draw
 		renderNebulae(ctx, cx, cy, clouds, ship);
@@ -677,14 +715,15 @@ function draw() {
 		renderSpaceObjects(ctx, cx, cy, visibleObjects, ship, gameTime);
 
 		// System boundary circle
+		let boundaryWarning = 0;
 		const sysLayout = getCurrentSystemLayout();
 		if (sysLayout) {
 			const bx = cx - ship.x;
 			const by = cy - ship.y;
 			const bRadius = sysLayout.radius;
 			const distFromCenter = Math.sqrt(ship.x * ship.x + ship.y * ship.y);
-			// Only render if boundary is on screen (within ~2 radii)
-			if (distFromCenter > bRadius - canvas.width) {
+			// Only render if boundary is on screen 
+			if (distFromCenter > bRadius - viewHalfExtent(canvas, z)) {
 				const alpha = Math.min(0.4, (distFromCenter / bRadius) * 0.4);
 				ctx.strokeStyle = `rgba(100,140,200,${alpha})`;
 				ctx.lineWidth = 2;
@@ -696,9 +735,7 @@ function draw() {
 			}
 			// Warning overlay when near/beyond boundary
 			if (distFromCenter > bRadius * 0.9) {
-				const warningAlpha = Math.min(0.3, (distFromCenter - bRadius * 0.9) / (bRadius * 0.2));
-				ctx.fillStyle = `rgba(200,50,50,${warningAlpha})`;
-				ctx.fillRect(0, 0, canvas.width, canvas.height);
+				boundaryWarning = Math.min(0.3, (distFromCenter - bRadius * 0.9) / (bRadius * 0.2));
 			}
 		}
 
@@ -721,75 +758,83 @@ function draw() {
 			renderDamageTint(ctx, cx, cy, ship, gameTime);
 		}
 
-		ctx.restore(); // end zoom transform
+		ctx.restore(); // end camera transform
 
-		renderScienceCounter(ctx, cx, cy, ship, gameTime, z);
-
-		renderMinimap(ctx, canvas, visibleObjects, ship, generateChunk);
-		renderHealthBar(ctx, canvas, ship);
-		renderFuelBar(ctx, canvas, ship);
-		renderLifeSupportBar(ctx, canvas, ship);
-		renderScienceIndicator(ctx, canvas, ship, visibleObjects, gameTime);
-		renderInteractPrompt(ctx, cx, cy, ship, gameTime);
-		renderInteractMenu(ctx, canvas, ship, gameTime);
-		renderInventory(ctx, canvas, ship, gameTime);
-		renderStationCoreHUD(ctx, canvas, ship, gameTime);
-
-		// Show system label if not home
-		if (universe.currentSystemLabel && universe.currentSystemLabel !== 'Home') {
-			ctx.font = '12px "Courier New", monospace';
-			ctx.fillStyle = 'rgba(180,200,220,0.6)';
-			ctx.textAlign = 'center';
-			ctx.fillText(`System: ${universe.currentSystemLabel}`, cx, 20);
-			ctx.textAlign = 'start';
+		if (boundaryWarning > 0) {
+			ctx.fillStyle = `rgba(200,50,50,${boundaryWarning})`;
+			ctx.fillRect(0, 0, canvas.width, canvas.height);
 		}
+
+		drawUi((canvas, cx, cy, ui) => {
+			renderScienceCounter(ctx, cx, cy, ship, gameTime, z / ui);
+
+			renderMinimap(ctx, canvas, visibleObjects, ship, generateChunk);
+			renderStationArrows(ctx, canvas, getSystemStations(), ship, z / ui);
+			renderHealthBar(ctx, canvas, ship);
+			renderFuelBar(ctx, canvas, ship);
+			renderLifeSupportBar(ctx, canvas, ship);
+			renderScienceIndicator(ctx, canvas, ship, visibleObjects, gameTime);
+			renderInteractPrompt(ctx, cx, cy, ship, gameTime);
+			renderInteractMenu(ctx, canvas, ship, gameTime);
+			renderInventory(ctx, canvas, ship, gameTime);
+			renderStationCoreHUD(ctx, canvas, ship, gameTime);
+
+			// Show system label if not home
+			if (universe.currentSystemLabel && universe.currentSystemLabel !== 'Home') {
+				ctx.font = '12px "Courier New", monospace';
+				ctx.fillStyle = 'rgba(180,200,220,0.6)';
+				ctx.textAlign = 'center';
+				ctx.fillText(`System: ${universe.currentSystemLabel}`, cx, 20);
+				ctx.textAlign = 'start';
+			}
+		});
 	}
 
 	// Debug: chunk borders
 	if (showChunkBorders) {
 		const chunkSz = universe.mode === 'interstellar' ? INTERSTELLAR_CHUNK_SIZE : CHUNK_SIZE;
-		const halfW = canvas.width / 2;
-		const halfH = canvas.height / 2;
-		const minCX = Math.floor((ship.x - halfW) / chunkSz);
-		const maxCX = Math.floor((ship.x + halfW) / chunkSz);
-		const minCY = Math.floor((ship.y - halfH) / chunkSz);
-		const maxCY = Math.floor((ship.y + halfH) / chunkSz);
+		const half = viewHalfExtent(canvas, z);
+		const minCX = Math.floor((ship.x - half) / chunkSz);
+		const maxCX = Math.floor((ship.x + half) / chunkSz);
+		const minCY = Math.floor((ship.y - half) / chunkSz);
+		const maxCY = Math.floor((ship.y + half) / chunkSz);
+		ctx.save();
+		applyCamera(ctx, cx, cy, z);
 		ctx.strokeStyle = 'rgba(255,255,0,0.15)';
-		ctx.lineWidth = 1;
+		ctx.lineWidth = 1 / z;
 		ctx.font = '9px "Courier New", monospace';
 		ctx.fillStyle = 'rgba(255,255,0,0.25)';
 		ctx.textAlign = 'left';
+		ctx.beginPath();
 		for (let ccx = minCX; ccx <= maxCX + 1; ccx++) {
-			const sx = halfW + ccx * chunkSz - ship.x;
-			ctx.beginPath();
-			ctx.moveTo(sx, 0);
-			ctx.lineTo(sx, canvas.height);
-			ctx.stroke();
+			const sx = cx + ccx * chunkSz - ship.x;
+			ctx.moveTo(sx, cy - half);
+			ctx.lineTo(sx, cy + half);
 		}
 		for (let ccy = minCY; ccy <= maxCY + 1; ccy++) {
-			const sy = halfH + ccy * chunkSz - ship.y;
-			ctx.beginPath();
-			ctx.moveTo(0, sy);
-			ctx.lineTo(canvas.width, sy);
-			ctx.stroke();
+			const sy = cy + ccy * chunkSz - ship.y;
+			ctx.moveTo(cx - half, sy);
+			ctx.lineTo(cx + half, sy);
 		}
+		ctx.stroke();
 		for (let ccx = minCX; ccx <= maxCX; ccx++) {
 			for (let ccy = minCY; ccy <= maxCY; ccy++) {
-				const lx = halfW + ccx * chunkSz - ship.x + 4;
-				const ly = halfH + ccy * chunkSz - ship.y + 12;
-				ctx.fillText(`${ccx},${ccy}`, lx, ly);
+				ctx.fillText(`${ccx},${ccy}`, cx + ccx * chunkSz - ship.x + 4, cy + ccy * chunkSz - ship.y + 12);
 			}
 		}
+		ctx.restore();
 	}
 
 	// Autosave notification
 	if (autosaveNotifyTime > 0) {
 		const alpha = Math.min(1, autosaveNotifyTime);
-		ctx.font = '11px "Courier New", monospace';
-		ctx.textAlign = 'right';
-		ctx.fillStyle = `rgba(180,200,220,${alpha * 0.5})`;
-		ctx.fillText(autosaveNotice, canvas.width - 16, canvas.height - 16);
-		ctx.textAlign = 'start';
+		drawUi((canvas) => {
+			ctx.font = '11px "Courier New", monospace';
+			ctx.textAlign = 'right';
+			ctx.fillStyle = `rgba(180,200,220,${alpha * 0.5})`;
+			ctx.fillText(autosaveNotice, canvas.width - 16, canvas.height - 16);
+			ctx.textAlign = 'start';
+		});
 		autosaveNotifyTime -= 1 / 60; // approximate frame-based decay
 	}
 }
@@ -819,12 +864,45 @@ function syncGameOver() {
 		deathButtonsShown = showButtons;
 		deathButtons.classList.toggle('hidden', !showButtons);
 	}
+	// Respawn starts out selected, and is again if the selection is lost, such as to the pause menu
+	if (showButtons && !isMenuVisible() && !deathButtons.contains(document.activeElement)) deathRespawnBtn.focus();
 }
 
-deathRestartBtn.addEventListener('click', () => {
+/** Select the next or previous game over button. */
+function moveDeathFocus(step) {
+	const buttons = [...deathButtons.querySelectorAll('button')].filter(b => !b.disabled);
+	const i = buttons.indexOf(document.activeElement);
+	buttons[(i + step + buttons.length) % buttons.length].focus();
+}
+
+const DEATH_KEYS = {
+	KeyW: () => moveDeathFocus(-1),
+	KeyA: () => moveDeathFocus(-1),
+	ArrowUp: () => moveDeathFocus(-1),
+	ArrowLeft: () => moveDeathFocus(-1),
+	KeyS: () => moveDeathFocus(1),
+	KeyD: () => moveDeathFocus(1),
+	ArrowDown: () => moveDeathFocus(1),
+	ArrowRight: () => moveDeathFocus(1),
+	Enter: () => document.activeElement.click(),
+	NumpadEnter: () => document.activeElement.click(),
+	Space: () => document.activeElement.click(),
+};
+
+// Capture phase, so these keys don't reach the flight controls
+window.addEventListener('keydown', (e) => {
+	if (!deathButtonsShown || isMenuVisible() || !deathButtons.contains(document.activeElement)) return;
+	if (!DEATH_KEYS[e.code] || e.ctrlKey || e.metaKey || e.altKey) return;
+	e.preventDefault();
+	e.stopPropagation();
+	// Repeats are ignored: the pilot may still be holding a flight key from before the crash
+	if (!e.repeat) DEATH_KEYS[e.code]();
+}, true);
+
+deathRespawnBtn.addEventListener('click', () => {
 	requestRespawn();
 	// Drop focus so Space (main drive) doesn't re-click the button
-	deathRestartBtn.blur();
+	deathRespawnBtn.blur();
 });
 
 deathLoadBtn.addEventListener('click', async () => {
@@ -837,8 +915,12 @@ deathLoadBtn.addEventListener('click', async () => {
 	}
 });
 
+let lastFrame = 0;
+
 function loop(now) {
 	requestAnimationFrame(loop);
+	const frameTime = Math.min((now - lastFrame) / 1000, 0.05);
+	lastFrame = now;
 
 	if (!inGame) {
 		syncGameOver();
@@ -860,6 +942,7 @@ function loop(now) {
 	// update() asks for the pause menu on Escape
 	if (menuOpen && !isMenuVisible()) openMenu('pause');
 
+	updateCamera(frameTime);
 	draw();
 }
 
@@ -896,7 +979,7 @@ window.cheat = {
 	addScience(planetName = 'Cheat', amount = 50) {
 		const key = `cheat_${planetName}`;
 		if (!ship.science[key]) {
-			ship.science[key] = { amount: 0, planetName, planetX: ship.x, planetY: ship.y, planetColor: 'rgb(180,140,255)' };
+			ship.science[key] = { amount: 0, planetName, planetX: ship.x + RESEARCH_DIST_SCALE, planetY: ship.y, planetColor: 'rgb(180,140,255)' };
 		}
 		ship.science[key].amount += amount;
 		return `Added ${amount} science for "${planetName}". Total: ${Math.floor(ship.science[key].amount)}`;

@@ -1,4 +1,7 @@
 import { CLOUD_FIELD, CLOUD_PARALLAX, STAR_FIELD, TEXT_COLOR } from './constants.js';
+import { drawUpright } from './camera.js';
+import { shade } from './icons.js';
+import { stationCollecting } from './state.js';
 import { renderAsteroid } from './objects/asteroid.js';
 import { renderPlanet } from './objects/planet.js';
 import { renderStation } from './objects/station.js';
@@ -53,8 +56,59 @@ export function renderStars(ctx, cx, cy, starLayers, ship) {
 	}
 }
 
+/** Thick line with stripes flowing from the first point to the second, for resources being transferred. */
+export function drawFlowLine(ctx, x1, y1, x2, y2, color, stripeColor, gameTime) {
+	ctx.save();
+	ctx.lineCap = 'butt';
+	ctx.lineWidth = 8;
+	ctx.beginPath();
+	ctx.moveTo(x1, y1);
+	ctx.lineTo(x2, y2);
+
+	ctx.globalAlpha = 0.85;
+	ctx.strokeStyle = color;
+	ctx.stroke();
+
+	// A falling dash offset moves the stripes along the path
+	ctx.globalAlpha = 0.9;
+	ctx.setLineDash([8, 12]);
+	ctx.lineDashOffset = -gameTime * 60;
+	ctx.strokeStyle = stripeColor;
+	ctx.stroke();
+	ctx.restore();
+}
+
+/** Line from each planet or asteroid to the station gathering from it, in the resource's color. */
+function renderCollectionLines(ctx, cx, cy, ship, gameTime) {
+	if (ship.dead) return;
+	for (const { station, body, color } of stationCollecting) {
+		const dx = station.x - body.x;
+		const dy = station.y - body.y;
+		const dist = Math.hypot(dx, dy);
+		const nx = dist > 0 ? dx / dist : 0;
+		const ny = dist > 0 ? dy / dist : -1;
+		// From a planet's near edge. A mining station sits on its asteroid, so there the line
+		// starts on the far side of the rock to leave enough of it showing.
+		const start = body.type === 'asteroid' ? -body.radius * 0.7 : Math.min(body.radius, dist);
+		drawFlowLine(
+			ctx,
+			cx + (body.x + nx * start - ship.x), cy + (body.y + ny * start - ship.y),
+			cx + (station.x - ship.x), cy + (station.y - ship.y),
+			color, shade(color, 0.6), gameTime,
+		);
+	}
+}
+
 export function renderSpaceObjects(ctx, cx, cy, visibleObjects, ship, gameTime) {
-	for (const obj of visibleObjects) {
+	// Collection lines go over the planets and asteroids but under the stations
+	const isStation = (obj) => obj.type === 'station';
+	renderObjects(ctx, cx, cy, visibleObjects.filter(obj => !isStation(obj)), ship, gameTime);
+	renderCollectionLines(ctx, cx, cy, ship, gameTime);
+	renderObjects(ctx, cx, cy, visibleObjects.filter(isStation), ship, gameTime);
+}
+
+function renderObjects(ctx, cx, cy, objects, ship, gameTime) {
+	for (const obj of objects) {
 		const sx = cx + (obj.x - ship.x);
 		const sy = cy + (obj.y - ship.y);
 		if (obj.type === 'asteroid') renderAsteroid(ctx, sx, sy, obj, gameTime);
@@ -105,7 +159,7 @@ export function renderInterstellarStar(ctx, sx, sy, obj, gameTime) {
 	ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
 	ctx.font = '12px "Courier New", monospace';
 	ctx.textAlign = 'center';
-	ctx.fillText(obj.name, sx, sy - r - 12);
+	drawUpright(ctx, sx, sy, () => ctx.fillText(obj.name, 0, -r - 12));
 	ctx.textAlign = 'start';
 }
 

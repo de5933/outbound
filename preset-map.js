@@ -2,6 +2,7 @@ import { CHUNK_SIZE } from './constants.js';
 import { mulberry32 } from './world.js';
 import { registerStationName } from './objects/station.js';
 import { zoom } from './state.js';
+import { viewHalfExtent } from './camera.js';
 
 // Loaded preset state
 let presetObjects = [];
@@ -48,6 +49,14 @@ export function addPresetObject(obj) {
 	presetChunkCache[key].push(obj);
 }
 
+// Remove starships from the preset world
+export function removePresetStarships() {
+	presetObjects = presetObjects.filter(obj => obj.type !== 'starship');
+	for (const key in presetChunkCache) {
+		presetChunkCache[key] = presetChunkCache[key].filter(obj => obj.type !== 'starship');
+	}
+}
+
 // Get all preset stations (for save game)
 export function getAllPresetStations() {
 	return presetObjects.filter(obj => obj.type === 'station');
@@ -55,15 +64,13 @@ export function getAllPresetStations() {
 
 // Filter all preset objects to those visible on screen
 export function getPresetVisibleObjects(canvas, ship) {
-	const z = Math.max(0.15, zoom || 1);
-	const halfW = canvas.width / 2 / z + 200;
-	const halfH = canvas.height / 2 / z + 200;
+	const half = viewHalfExtent(canvas, zoom) + 200;
 	const visible = [];
 	for (const obj of presetObjects) {
 		const sx = obj.x - ship.x;
 		const sy = obj.y - ship.y;
 		const r = obj.radius || obj.size || 60;
-		if (Math.abs(sx) < halfW + r && Math.abs(sy) < halfH + r) {
+		if (Math.abs(sx) < half + r && Math.abs(sy) < half + r) {
 			visible.push(obj);
 		}
 	}
@@ -131,7 +138,7 @@ function hydrateStation(raw) {
 		basePrefix,
 		name,
 		level: raw.level || 1,
-		storedScience: raw.storedScience || 0,
+		storedResearch: raw.storedResearch || 0,
 		storedMinerals: raw.storedMinerals || 0,
 		coresAvailable: raw.coresAvailable || 0,
 		totalDocks: 0,

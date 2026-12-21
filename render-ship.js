@@ -1,3 +1,4 @@
+import { drawFlowLine } from './render-world.js';
 import { LIFE_SUPPORT_MAX, GRAVITY_STRENGTH, GRAVITY_RANGE_MULT } from './constants.js';
 
 function drawFlame(ctx, x, y, degrees, len, color1, color2) {
@@ -419,23 +420,7 @@ export function renderDamageTint(ctx, cx, cy, ship, gameTime) {
  */
 export function renderRefuelLines(ctx, cx, cy, ship, gameTime) {
 	if (ship.dead || !ship.refuelStations || ship.refuelStations.length === 0) return;
-	ctx.save();
-	ctx.lineCap = 'butt';
-	ctx.lineWidth = 8;
 	for (const st of ship.refuelStations) {
-		ctx.beginPath();
-		ctx.moveTo(cx + (st.x - ship.x), cy + (st.y - ship.y));
-		ctx.lineTo(cx, cy);
-
-		ctx.setLineDash([]);
-		ctx.strokeStyle = 'rgba(150,60,255,0.85)';
-		ctx.stroke();
-
-		// The path runs station -> ship; a falling dash offset moves the stripes along it
-		ctx.setLineDash([8, 12]);
-		ctx.lineDashOffset = -gameTime * 60;
-		ctx.strokeStyle = 'rgba(225,190,255,0.9)';
-		ctx.stroke();
+		drawFlowLine(ctx, cx + (st.x - ship.x), cy + (st.y - ship.y), cx, cy, 'rgb(150,60,255)', 'rgb(225,190,255)', gameTime);
 	}
-	ctx.restore();
 }
