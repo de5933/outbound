@@ -1,6 +1,6 @@
-// The camera follows the ship. With "Rotate with Ship" on, it also turns with it, smoothly.
+// The camera follows the ship. With "Rotate with Ship" on, it also turns with it, smoothly if "Smooth Camera Rotation" is on.
 import { CAMERA_SMOOTH_TIME, CAMERA_MAX_LAG } from './constants.js';
-import { ship, rotateWithShip } from './state.js';
+import { ship, rotateWithShip, smoothCamera, zoom, fittedUiScale } from './state.js';
 
 // The heading that points up on screen. Trails ship.angle; null means catch up at once.
 let heading = null;
@@ -12,7 +12,7 @@ export function snapCamera() {
 
 /** Turn the camera toward the ship's heading. Call once per frame. */
 export function updateCamera(dt) {
-	if (!rotateWithShip || heading === null) {
+	if (!rotateWithShip || !smoothCamera || heading === null) {
 		heading = ship.angle;
 		return;
 	}
@@ -50,11 +50,19 @@ export function viewHalfExtent(canvas, zoom) {
 	return Math.hypot(canvas.width, canvas.height) / 2 / Math.max(0.15, zoom || 1);
 }
 
-/** Run `draw` with (sx, sy) as the origin and the camera rotation undone, to keep labels upright. */
-export function drawUpright(ctx, sx, sy, draw) {
+/**
+ * Run `draw` for a label or icon above an object at (sx, sy), kept upright and the same size at any zoom,
+ * at the UI scale like the HUD.
+ * The origin is `above` world units over (sx, sy), on screen, so it follows the object's top edge.
+ * From there `draw` works in UI-scaled screen pixels: up is negative y.
+ */
+export function drawUpright(ctx, sx, sy, above, draw) {
 	ctx.save();
 	ctx.translate(sx, sy);
 	ctx.rotate(-cameraRotation());
+	ctx.translate(0, -above);
+	const s = fittedUiScale(ctx.canvas) / (zoom || 1);
+	ctx.scale(s, s);
 	draw();
 	ctx.restore();
 }

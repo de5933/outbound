@@ -1,8 +1,7 @@
-import { ship, stationCollecting, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode, setIdealRocketMode, rotateWithShip, setRotateWithShip, uiScale, setUiScale, resetShip, resetShipTo, resetGameTime, setGameTime, universe, resetUniverse, zoom, setZoom } from './state.js';
+import { ship, stationCollecting, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode, setIdealRocketMode, rotateWithShip, setRotateWithShip, smoothCamera, setSmoothCamera, uiScale, setUiScale, fittedUiScale, resetShip, resetShipTo, resetGameTime, setGameTime, universe, resetUniverse, zoom, setZoom } from './state.js';
 import {
 	CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE, RESEARCH_DIST_SCALE,
 	INTERSTELLAR_STAR_VISIT_RANGE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
-	UI_MIN_VIEW_WIDTH, UI_MIN_VIEW_HEIGHT,
 } from './constants.js';
 import {
 	WORLD_SEED, initialMap, hasInitialSeed, starLayers, clouds, generateChunk, getVisibleObjects,
@@ -44,6 +43,7 @@ const randomSeedBtn = document.getElementById('random-seed-btn');
 const godModeToggle = document.getElementById('god-mode-toggle');
 const idealRocketToggle = document.getElementById('ideal-rocket-toggle');
 const rotateWithShipToggle = document.getElementById('rotate-with-ship-toggle');
+const smoothCameraToggle = document.getElementById('smooth-camera-toggle');
 const uiScaleSelect = document.getElementById('ui-scale');
 const mapModeSelect = document.getElementById('map-mode');
 const saveList = document.getElementById('save-list');
@@ -71,13 +71,7 @@ function updateHudLabel() {
 function resize() {
 	canvas.width = window.innerWidth;
 	canvas.height = window.innerHeight;
-	document.documentElement.style.setProperty('--ui-scale', fittedUiScale());
-}
-
-/** The UI scale in use: the chosen one, unless that would make the in-game menus too big for the window. */
-function fittedUiScale() {
-	const fit = Math.min(canvas.width / UI_MIN_VIEW_WIDTH, canvas.height / UI_MIN_VIEW_HEIGHT);
-	return Math.min(uiScale, Math.max(1, fit));
+	document.documentElement.style.setProperty('--ui-scale', fittedUiScale(canvas));
 }
 
 /**
@@ -85,7 +79,7 @@ function fittedUiScale() {
  * replace the real ones inside it.
  */
 function drawUi(draw) {
-	const ui = fittedUiScale();
+	const ui = fittedUiScale(canvas);
 	const screen = { width: canvas.width / ui, height: canvas.height / ui };
 	ctx.save();
 	ctx.scale(ui, ui);
@@ -229,6 +223,7 @@ onPanelShow('settings', () => {
 	godModeToggle.checked = godMode;
 	idealRocketToggle.checked = idealRocketMode;
 	rotateWithShipToggle.checked = rotateWithShip;
+	smoothCameraToggle.checked = smoothCamera;
 	uiScaleSelect.value = uiScale;
 });
 
@@ -274,6 +269,7 @@ function loadSettings() {
 		setGodMode(!!settings.godMode);
 		setIdealRocketMode(!!settings.idealRocketMode);
 		setRotateWithShip(!!settings.rotateWithShip);
+		setSmoothCamera(settings.smoothCamera ?? true);
 		setUiScale(settings.uiScale ?? 1);
 		resize();
 	} catch (e) { /* ignore corrupt settings */ }
@@ -283,10 +279,11 @@ function saveSettings() {
 	setGodMode(godModeToggle.checked);
 	setIdealRocketMode(idealRocketToggle.checked);
 	setRotateWithShip(rotateWithShipToggle.checked);
+	setSmoothCamera(smoothCameraToggle.checked);
 	setUiScale(Number(uiScaleSelect.value));
 	resize();
 	try {
-		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ godMode, idealRocketMode, rotateWithShip, uiScale }));
+		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ godMode, idealRocketMode, rotateWithShip, smoothCamera, uiScale }));
 	} catch (e) {
 		setMenuStatus('Settings could not be stored: ' + e.message, 'error');
 	}
@@ -295,6 +292,7 @@ function saveSettings() {
 godModeToggle.addEventListener('change', saveSettings);
 idealRocketToggle.addEventListener('change', saveSettings);
 rotateWithShipToggle.addEventListener('change', saveSettings);
+smoothCameraToggle.addEventListener('change', saveSettings);
 uiScaleSelect.addEventListener('change', saveSettings);
 
 // --- Save / Load ---

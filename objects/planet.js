@@ -92,7 +92,7 @@ export function renderPlanet(ctx, sx, sy, obj, ship) {
 		}
 		ctx.font = '11px "Courier New", monospace';
 		ctx.textAlign = 'center';
-		drawUpright(ctx, sx, sy, () => ctx.fillText(obj.name, 0, -obj.radius - 10));
+		drawUpright(ctx, sx, sy, obj.radius, () => ctx.fillText(obj.name, 0, -10));
 		ctx.textAlign = 'start';
 	}
 }

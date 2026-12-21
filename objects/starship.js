@@ -255,6 +255,6 @@ function _renderStarship(ctx, sx, sy, obj, gameTime) {
 	ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
 	ctx.font = '11px "Courier New", monospace';
 	ctx.textAlign = 'center';
-	drawUpright(ctx, sx, sy, () => ctx.fillText(obj.name, 0, -scoopR - 10));
+	drawUpright(ctx, sx, sy, scoopR, () => ctx.fillText(obj.name, 0, -10));
 	ctx.textAlign = 'start';
 }

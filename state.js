@@ -1,4 +1,4 @@
-import { SHIP_LENGTH, SHIP_WIDTH, SHIP_MAX_HP, FUEL_MAX, LIFE_SUPPORT_MAX } from './constants.js';
+import { SHIP_LENGTH, SHIP_WIDTH, SHIP_MAX_HP, FUEL_MAX, LIFE_SUPPORT_MAX, UI_MIN_VIEW_WIDTH, UI_MIN_VIEW_HEIGHT } from './constants.js';
 
 // Camera zoom (1.0 = default, lower = zoomed out, higher = zoomed in)
 export let zoom = 1.0;
@@ -134,11 +134,24 @@ export function setRotateWithShip(on) {
 	rotateWithShip = on;
 }
 
+// With "Rotate with Ship", the camera eases after the ship's heading. Off: it turns in step with the ship.
+export let smoothCamera = true;
+
+export function setSmoothCamera(on) {
+	smoothCamera = on;
+}
+
 // Size of the HUD and menus chosen in Settings (1 = normal)
 export let uiScale = 1;
 
 export function setUiScale(scale) {
 	uiScale = Number.isFinite(scale) ? Math.max(0.5, Math.min(3, scale)) : 1;
+}
+
+/** The UI scale in use: the chosen one, unless that would make the in-game menus too big for the canvas. */
+export function fittedUiScale(canvas) {
+	const fit = Math.min(canvas.width / UI_MIN_VIEW_WIDTH, canvas.height / UI_MIN_VIEW_HEIGHT);
+	return Math.min(uiScale, Math.max(1, fit));
 }
 
 export let menuOpen = false;

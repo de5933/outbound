@@ -948,13 +948,13 @@ export function renderStation(ctx, sx, sy, obj, gameTime) {
 
 	ctx.restore();
 
-	// Name label + level badge, then level-up progress. Kept upright, with the station at the origin.
-	drawUpright(ctx, sx, sy, () => {
+	// Name label + level badge, then level-up progress. Kept upright and zoom-independent, with the station's top edge at the origin.
+	drawUpright(ctx, sx, sy, effectiveSize, () => {
 		ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
 		ctx.font = '11px "Courier New", monospace';
 		ctx.textAlign = 'center';
 		const label = level > 1 ? `${obj.name} [Lv${level}]` : obj.name;
-		ctx.fillText(label, 0, -effectiveSize - 15);
+		ctx.fillText(label, 0, -15);
 
 		// Level-up progress: research on the left, minerals on the right. Filled steps are icons, empty ones dots.
 		const reqs = levelReqs(level);
@@ -963,7 +963,7 @@ export function renderStation(ctx, sx, sy, obj, gameTime) {
 			const pipCount = 5;
 			const pipSpacing = 11;
 			const groupGap = 7;
-			const pipY = -effectiveSize - 5;
+			const pipY = -5;
 			const drawPips = (startX, progress, drawIcon, color) => {
 				for (let p = 0; p < pipCount; p++) {
 					const x = startX + p * pipSpacing;
