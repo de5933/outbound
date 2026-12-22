@@ -26,7 +26,7 @@ import { renderNebulae, renderStars, renderSpaceObjects, renderExplosion } from 
 import {
 	renderMinimap, renderStationArrows, renderStatusBars,
 	renderGameOver, renderInteractPrompt, renderInteractMenu, renderScienceIndicator,
-	renderScienceCounter, renderInventory, renderStationCoreHUD,
+	renderScienceCounter, renderInventory, renderStationCoreHUD, renderLifeSupportWarning,
 } from './render-hud.js';
 
 // --- DOM ---
@@ -684,6 +684,7 @@ function draw() {
 			renderMinimap(ctx, canvas, visibleObjects, ship);
 			renderStationArrows(ctx, canvas, getSystemStations(), ship, z / ui);
 			renderStatusBars(ctx, canvas, ship);
+			renderLifeSupportWarning(ctx, canvas, ship, gameTime);
 			renderScienceIndicator(ctx, canvas, ship, visibleObjects, gameTime);
 			renderInteractPrompt(ctx, cx, cy, ship, gameTime);
 			renderInteractMenu(ctx, canvas, ship, gameTime);

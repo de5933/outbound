@@ -1,3 +1,9 @@
+import { drawUpright } from '../camera.js';
+import { drawGem, MINERAL_COLOR } from '../icons.js';
+import { zoom } from '../state.js';
+
+const MINERAL_ICON_SIZE = 12; // on screen, unless the asteroid itself looks smaller
+
 export function renderAsteroid(ctx, sx, sy, obj, gameTime) {
 	ctx.save();
 	ctx.translate(sx, sy);
@@ -14,6 +20,10 @@ export function renderAsteroid(ctx, sx, sy, obj, gameTime) {
 	ctx.lineWidth = 1;
 	ctx.stroke();
 	ctx.restore();
+
+	// Asteroids give minerals: a gem on top, kept upright and no bigger than the rock looks
+	const iconSize = Math.min(MINERAL_ICON_SIZE, obj.radius * (zoom || 1));
+	if (iconSize >= 5) drawUpright(ctx, sx, sy, 0, () => drawGem(ctx, 0, 0, iconSize, MINERAL_COLOR, 0.85));
 }
 
 /** A lumpy outline around a circle of this radius. */

@@ -49,7 +49,7 @@ function freshShip() {
 		inventoryOpen: false,
 		inventoryIndex: 0,      // selected item index in the hold section
 		// Upgrades — count of each installed
-		upgrades: { hull: 0, cargo: 0, fuel: 0, o2: 0, engine: 0, rcs: 0, autoflip: 0 },
+		upgrades: { hull: 0, cargo: 0, mining: 0, fuel: 0, o2: 0, engine: 0, rcs: 0, autoflip: 0 },
 		autoFlipping: false, // true while auto-flip is actively rotating the ship
 		autoFlipTarget: null, // the heading auto flip aimed for last frame
 		// Starship components
@@ -84,6 +84,7 @@ function freshUniverse() {
 		interstellarVy: 0,
 		interstellarAngle: 0,
 		visitedSystems: {},         // { [seed]: { stations: [...] } }
+		pickupsTaken: {},           // { [pickupId]: gameTime it was collected } — it respawns after a while
 		nearStar: null,             // closest interstellar star in visit range
 	};
 }

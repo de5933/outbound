@@ -8,7 +8,7 @@ import {
 	IMPACT_SAFE_SPEED, IMPACT_REF_SPEED, DEBRIS_IMPACT_DPS, ASTEROID_IMPACT_DPS,
 	STATION_REMOTE_REFUEL_LV, STATION_REMOTE_O2_LV,
 	SCIENCE_COLLECT_RATE, MINERAL_COLLECT_RATE, MINERAL_COLLECT_RANGE,
-	MINERAL_DEBRIS_RATE, MINERAL_DEBRIS_RANGE,
+	MINERAL_DEBRIS_RATE, MINERAL_DEBRIS_RANGE, MINERAL_PICKUP_RANGE,
 	CARGO_SEARCH_RANGE, CARGO_GEN_INTERVAL,
 	STATION_CORE_MIN_DIST, STATION_CORE_PLANET_CLEARANCE,
 	SYSTEM_BOUNDARY_GRAVITY, SYSTEM_BOUNDARY_FADE,
@@ -24,7 +24,7 @@ import {
 } from './state.js';
 import {
 	objectsNear, gravityAt, addObjectToWorld, mulberry32, starsNear, switchToSystem, switchToInterstellar,
-	getCurrentSystemLayout, getSystemSpawn, placeStarship, removeStarships,
+	getCurrentSystemLayout, getSystemSpawn, placeStarship, removeStarships, takeFromPickup,
 } from './world.js';
 import {
 	getStationMenuItems, executeMenuItem, getScienceEntries, giveScience, generateStation, generateStationCargo,
@@ -511,6 +511,7 @@ export function update(dt, canvas) {
 	}
 
 	collectResources(dt, nearby, true);
+	collectPickups(nearby);
 
 	// Life support — drains over time, refilled by stations that supply oxygen
 	if (o2Supplied) {
@@ -807,9 +808,11 @@ function collectResources(dt, nearby, shipGathers) {
 	// Stars sit at the same coordinates in every system, so other systems' keys name theirs
 	const systemSeed = universe.currentSystemSeed;
 	const keySuffix = systemSeed === universe.homeSystemSeed ? '' : `@${systemSeed}`;
+	// The Mining Laser upgrade speeds up the ship's harvesting, but not the stations'
+	const miningMult = 1 + getUpgradeBonus(ship, 'mining');
 	const shipGather = (rate, dist, range) => {
 		if (!shipGathers || dist >= range) return;
-		ship.mineralAccum += rate * (1 - dist / range) * dt;
+		ship.mineralAccum += rate * miningMult * (1 - dist / range) * dt;
 		ship.gatheringMinerals = true;
 	};
 
@@ -848,6 +851,22 @@ function collectResources(dt, nearby, shipGathers) {
 		const whole = Math.floor(ship.mineralAccum);
 		ship.minerals += Math.min(whole, shipCargoFree(ship));
 		ship.mineralAccum -= whole;
+	}
+}
+
+/** Fly into loose minerals to scoop them up, as much as the hold has room for. */
+function collectPickups(nearby) {
+	for (const obj of nearby) {
+		if (obj.type !== 'mineral-pickup') continue;
+		if (Math.hypot(obj.x - ship.x, obj.y - ship.y) > MINERAL_PICKUP_RANGE + obj.radius) continue;
+		const take = Math.min(obj.amount, Math.floor(shipCargoFree(ship)));
+		if (take <= 0) {
+			if (ship.deployMessageTime <= 0) showMessage('Hold full', 1.5);
+			continue;
+		}
+		ship.minerals += take;
+		takeFromPickup(obj, take);
+		showMessage(`+${take} minerals`, 1.5);
 	}
 }
 

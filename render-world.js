@@ -7,6 +7,7 @@ import { renderPlanet } from './objects/planet.js';
 import { renderStation } from './objects/station.js';
 import { renderDebris } from './objects/debris.js';
 import { renderStarship } from './objects/starship.js';
+import { renderMineralPickup } from './objects/pickup.js';
 
 export function renderNebulae(ctx, cx, cy, clouds, ship) {
 	const cloudHalf = CLOUD_FIELD / 2;
@@ -115,6 +116,7 @@ function renderObjects(ctx, cx, cy, objects, ship, gameTime) {
 		else if (obj.type === 'planet') renderPlanet(ctx, sx, sy, obj, ship);
 		else if (obj.type === 'station') renderStation(ctx, sx, sy, obj, gameTime);
 		else if (obj.type === 'debris') renderDebris(ctx, sx, sy, obj, gameTime);
+		else if (obj.type === 'mineral-pickup') renderMineralPickup(ctx, sx, sy, obj, gameTime);
 		else if (obj.type === 'starship') renderStarship(ctx, sx, sy, obj, gameTime);
 		else if (obj.type === 'interstellar-star') renderInterstellarStar(ctx, sx, sy, obj, gameTime);
 	}

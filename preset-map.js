@@ -9,6 +9,8 @@ let presetChunkCache = {};
 export let presetSpawn = { x: 0, y: 0, angle: -Math.PI / 2 };
 export let activePreset = null;
 export let presetName = '';
+// Distance from the origin to the farthest object on the map
+export let presetExtent = 0;
 
 // Load and hydrate a preset map from JSON
 export async function loadPresetMap(name) {
@@ -20,6 +22,7 @@ export async function loadPresetMap(name) {
 	presetSpawn = data.spawn || { x: 0, y: 0, angle: -Math.PI / 2 };
 	presetName = data.name || name;
 	activePreset = name;
+	presetExtent = Math.max(0, ...presetObjects.map(obj => Math.hypot(obj.x, obj.y)));
 
 	// Bucket objects into chunks for generateChunk compatibility
 	presetChunkCache = {};

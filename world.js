@@ -8,17 +8,19 @@ import {
 	INTERSTELLAR_CHUNK_SIZE, INTERSTELLAR_STAR_DENSITY,
 	SYSTEM_RADIUS, SYSTEM_MAX_COMPANION_STARS,
 	SYSTEM_COMPANION_MIN_DIST, SYSTEM_COMPANION_MAX_DIST,
+	MINERAL_PICKUP_RESPAWN, MINERAL_PICKUP_PRESET_MARGIN,
 } from './constants.js';
-import { universe, zoom } from './state.js';
+import { universe, zoom, gameTime } from './state.js';
 import { generateAsteroid } from './objects/asteroid.js';
 import { generatePlanet } from './objects/planet.js';
 import { generateStation, registerStationName, stationId } from './objects/station.js';
 import { generateDebris } from './objects/debris.js';
 import { generateStarship } from './objects/starship.js';
+import { generateMineralPickups } from './objects/pickup.js';
 import { viewHalfExtent } from './camera.js';
 import {
 	loadPresetMap, getPresetChunkObjects,
-	presetSpawn, activePreset, presetName, addPresetObject, removePresetStarships, getAllPresetStations,
+	presetSpawn, activePreset, presetName, presetExtent, addPresetObject, removePresetStarships, getAllPresetStations,
 } from './preset-map.js';
 
 // Seeded RNG for deterministic procedural generation
@@ -110,6 +112,7 @@ const chunkCache = {};
 
 function clearChunks() {
 	for (const key in chunkCache) delete chunkCache[key];
+	for (const key in pickupCache) delete pickupCache[key];
 	systemStations = null;
 }
 
@@ -141,17 +144,89 @@ function getSystemLayout() {
 	return systemLayout;
 }
 
-/** Every object in the chunks that overlap the box reaching `halfW` and `halfH` from (x, y). */
+/** Every object in the chunks that overlap the box reaching `halfW` and `halfH` from (x, y), mineral pickups included. */
 export function objectsNear(x, y, halfW, halfH = halfW) {
+	return chunkObjectsNear(x, y, halfW, halfH, true);
+}
+
+function chunkObjectsNear(x, y, halfW, halfH, withPickups) {
 	const minCX = Math.floor((x - halfW) / CHUNK_SIZE);
 	const maxCX = Math.floor((x + halfW) / CHUNK_SIZE);
 	const minCY = Math.floor((y - halfH) / CHUNK_SIZE);
 	const maxCY = Math.floor((y + halfH) / CHUNK_SIZE);
 	const objects = [];
 	for (let cx = minCX; cx <= maxCX; cx++) {
-		for (let cy = minCY; cy <= maxCY; cy++) objects.push(...generateChunk(cx, cy));
+		for (let cy = minCY; cy <= maxCY; cy++) {
+			objects.push(...generateChunk(cx, cy));
+			if (withPickups) {
+				for (const p of chunkPickups(cx, cy)) if (!isPickupTaken(p)) objects.push(p);
+			}
+		}
 	}
 	return objects;
+}
+
+// ── Mineral pickups ────────────────────────────────────────
+// Kept apart from the chunks' other objects, so adding them changes nothing that existing seeds generate.
+
+const pickupCache = {};
+
+/** Names the current system, in pickup ids and seeds. */
+function worldKey() {
+	return worldMode === 'preset' ? `preset-${activePreset}` : `seed-${WORLD_SEED}`;
+}
+
+function hashString(str) {
+	let h = 2166136261;
+	for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+	return h >>> 0;
+}
+
+/** Whether a pickup can sit at (x, y): inside the system, and in open space away from planets and rocks. */
+function isOpenSpace(x, y) {
+	if (worldMode === 'preset') {
+		if (Math.hypot(x, y) > presetExtent + MINERAL_PICKUP_PRESET_MARGIN) return false;
+	} else {
+		const { stars, radius } = getSystemLayout();
+		if (!stars.some(star => Math.hypot(x - star.x, y - star.y) < radius)) return false;
+	}
+	return !chunkObjectsNear(x, y, MAX_GRAVITY_RANGE, MAX_GRAVITY_RANGE, false).some((obj) => {
+		const dist = Math.hypot(obj.x - x, obj.y - y);
+		if (obj.type === 'planet') return dist < obj.radius * GRAVITY_RANGE_MULT;
+		if (obj.type === 'asteroid') return dist < obj.radius + 60;
+		if (obj.type === 'station') return dist < 150;
+		if (obj.type === 'debris') return dist < 100;
+		return false;
+	});
+}
+
+function chunkPickups(cx, cy) {
+	const prefix = worldKey();
+	const key = `${prefix}:${cx},${cy}`;
+	if (!pickupCache[key]) {
+		const rng = mulberry32((cx * 83492791) ^ (cy * 2654435761) ^ hashString(prefix));
+		pickupCache[key] = generateMineralPickups(rng, cx, cy, CHUNK_SIZE, prefix, isOpenSpace);
+	}
+	return pickupCache[key];
+}
+
+function isPickupTaken(pickup) {
+	const taken = universe.pickupsTaken && universe.pickupsTaken[pickup.id];
+	return taken != null && gameTime - taken < MINERAL_PICKUP_RESPAWN;
+}
+
+/** Take some or all of a pickup. Once it is empty it is gone until it respawns. */
+export function takeFromPickup(pickup, amount) {
+	pickup.amount -= amount;
+	if (pickup.amount > 0) return;
+	if (!universe.pickupsTaken) universe.pickupsTaken = {};
+	// Forget pickups that have come back, so the save doesn't keep growing
+	for (const id in universe.pickupsTaken) {
+		if (gameTime - universe.pickupsTaken[id] >= MINERAL_PICKUP_RESPAWN) delete universe.pickupsTaken[id];
+	}
+	universe.pickupsTaken[pickup.id] = gameTime;
+	// It comes back full
+	delete pickupCache[pickup.id.slice(0, pickup.id.lastIndexOf(':'))];
 }
 
 /** Acceleration at (x, y) from the planets whose gravity field reaches it. */
@@ -310,7 +385,8 @@ export function getSystemStations() {
 	if (!systemStations) {
 		// Chunks are filled only within the system radius of a star
 		const { stars, radius } = getSystemLayout();
-		objectsNear(0, 0, radius + Math.max(...stars.map(s => Math.hypot(s.x, s.y))));
+		const half = radius + Math.max(...stars.map(s => Math.hypot(s.x, s.y)));
+		chunkObjectsNear(0, 0, half, half, false);
 		systemStations = getAllCachedStations();
 	}
 	return systemStations;

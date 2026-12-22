@@ -1,5 +1,6 @@
 import { GRAVITY_RANGE_MULT } from '../constants.js';
 import { drawUpright } from '../camera.js';
+import { drawFlask } from '../icons.js';
 
 const PLANET_PREFIXES = [
 	'Aether', 'Borea', 'Calyx', 'Draco', 'Elysia', 'Ferox', 'Glacis',
@@ -92,7 +93,12 @@ export function renderPlanet(ctx, sx, sy, obj, ship) {
 		}
 		ctx.font = '11px "Courier New", monospace';
 		ctx.textAlign = 'center';
-		drawUpright(ctx, sx, sy, obj.radius, () => ctx.fillText(obj.name, 0, -10));
+		drawUpright(ctx, sx, sy, obj.radius, () => {
+			ctx.fillText(obj.name, 0, -10);
+			// Every planet gives science: a flask in its color sits left of the name
+			const iconSize = 12;
+			drawFlask(ctx, -ctx.measureText(obj.name).width / 2 - 4 - iconSize / 2, -14, iconSize, obj.color1, 0.85);
+		});
 		ctx.textAlign = 'start';
 	}
 }

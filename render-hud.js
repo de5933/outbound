@@ -3,12 +3,13 @@ import {
 	HB_WIDTH, HB_HEIGHT,
 	TEXT_COLOR, SHIP_LENGTH,
 	STATION_ARROW_SIZE, STATION_ARROW_MARGIN, STATION_ARROW_FADE_DIST,
+	LIFE_SUPPORT_DRAIN, LIFE_SUPPORT_NO_FUEL_MULT, LIFE_SUPPORT_WARN, LIFE_SUPPORT_CRITICAL,
 	formatDistance,
 } from './constants.js';
 import { cameraRotation, worldToScreenOffset } from './camera.js';
 import { drawAtom, drawCargoBox, drawFlask, drawGem, MINERAL_COLOR, RESEARCH_COLOR } from './icons.js';
 import { objectsNear } from './world.js';
-import { universe } from './state.js';
+import { universe, godMode } from './state.js';
 import {
 	levelReqs, researchPerScience, stationPopulation, getStationMenuItems, getScienceEntries, getStationScienceEntries,
 	shipCargoUsed, shipCargoCapacity, shipFuelMax, shipO2Max, lookupStationName, stationMaxDockSpeed, stationDrawSize,
@@ -50,6 +51,13 @@ function renderMinimapBlip(ctx, px, py, obj, alpha, mmScale) {
 	} else if (obj.type === 'debris') {
 		ctx.fillStyle = `rgba(120,110,100,${alpha * 0.6})`;
 		ctx.fillRect(px - 1, py - 1, 2, 2);
+	} else if (obj.type === 'mineral-pickup') {
+		ctx.fillStyle = MINERAL_COLOR;
+		ctx.globalAlpha = alpha;
+		ctx.beginPath();
+		ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.globalAlpha = 1;
 	}
 }
 
@@ -194,6 +202,39 @@ export function renderStatusBars(ctx, canvas, ship) {
 	renderStatusBar(ctx, canvas, 56, ship.fuel / shipFuelMax(ship), ship.refueling ? '#c8f' : '#a4f', 'FUEL');
 	const o2 = ship.lifeSupport / shipO2Max(ship);
 	renderStatusBar(ctx, canvas, 72, o2, o2 > 0.4 ? '#0c8' : o2 > 0.15 ? '#f80' : '#f44', 'O\u2082');
+}
+
+/** Warns, above the status bars, that oxygen is running low and how long is left; the screen edges glow red when it is critical. */
+export function renderLifeSupportWarning(ctx, canvas, ship, gameTime) {
+	if (ship.dead || ship.interacting || godMode) return;
+	const ratio = ship.lifeSupport / shipO2Max(ship);
+	if (ratio > LIFE_SUPPORT_WARN) return;
+	const critical = ratio <= LIFE_SUPPORT_CRITICAL;
+	const pulse = 0.5 + Math.sin(gameTime * (critical ? 8 : 4)) * 0.5;
+	const noFuel = ship.fuel <= 0;
+	const secondsLeft = Math.ceil(ship.lifeSupport / (LIFE_SUPPORT_DRAIN * (noFuel ? LIFE_SUPPORT_NO_FUEL_MULT : 1)));
+	const timeLeft = secondsLeft >= 60
+		? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`
+		: `${secondsLeft}s`;
+
+	if (critical) {
+		const r = Math.hypot(canvas.width, canvas.height) / 2;
+		const vignette = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, r * 0.6, canvas.width / 2, canvas.height / 2, r);
+		vignette.addColorStop(0, 'rgba(255,40,40,0)');
+		vignette.addColorStop(1, `rgba(255,40,40,${0.12 + pulse * 0.18})`);
+		ctx.fillStyle = vignette;
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+	}
+
+	const y = canvas.height - 82;
+	ctx.textAlign = 'center';
+	ctx.font = 'bold 13px "Courier New", monospace';
+	ctx.fillStyle = critical ? `rgba(255,70,70,${0.6 + pulse * 0.4})` : `rgba(255,150,40,${0.6 + pulse * 0.3})`;
+	ctx.fillText(`${critical ? 'LIFE SUPPORT CRITICAL' : 'LOW LIFE SUPPORT'}  ${timeLeft}`, canvas.width / 2, y);
+	ctx.font = '11px "Courier New", monospace';
+	ctx.fillStyle = textColor(0.7);
+	ctx.fillText(noFuel ? 'Out of fuel: O\u2082 is draining fast' : 'Dock at a station to restock O\u2082', canvas.width / 2, y - 16);
+	ctx.textAlign = 'start';
 }
 
 export function renderScienceIndicator(ctx, canvas, ship, visibleObjects, gameTime) {

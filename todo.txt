@@ -1,78 +1,10 @@
-[X] Save game to local storage
-[x] Lock camera rotation to the ship (rotate the map instead)
-[x] Icons for minerals
-[x] Icons for cargo
-[x] Science bug: If there is a station in a non-loaded chunk, the ship will try to gather science from the planet and then halt once the station appears. 
-[x] Asteroid stations. 
-	Built on asteroids. 
-	They collect minerals automatically.
-	Their collected minerals go toward their mineral upgrade requirements. 
-	Once the mineral requirements are met, they accumulate a limited amount of additional minerals that the player can pick up.
-[x] Balance science and mineral requirements. 
-	Right now, minerals are much easier to get than science.
-[x] More features for station upgrades
-[x] Don't let stations produce cargo that delivers to themselves
-[x] Allow naming (and renaming) of user-created stations. 
-[x] Ship upgrades. 
-	Fuel capacity
-	O2 capacity
-	Hull strength
-	RCS thrust
-	Main engine thrust
-	Mineral collection rate
-	Science collection rate
-	Cargo capacity
-[x] Rocket equation. Simulate ship's mass, accounting for fuel and cargo. 
-	Thrusters apply thrust, not acceleration. When the tanks are full, acceleration is reduced. 
-[x] Fix station names
-[x] Include station distance on package entries
-[x] When picking up cargo from a station, show a submenu with each type of cargo broken down by destination
-[x] Interstellar travel. 
-	Once a station levels up enough it produces a starship component.
-	A starship is assembled using multiple components that must be produced at different stations.
-	The starship components are "Structure", "Collector", "Engine", and "Shielding". 
-	The final assembly looks like a Bussard Ramjet. 
-	Once the starship is assembled, the user can dock with it and travel to other stars.
-	The interstellar travel view shows only stars, no planets or asteroids. 
-	Acceleration is slow, but there is no fuel consumption.
-	The starship can rotate freely, but it has no RCS thrusters and can only accelerate in the direction it's facing. 
-	Once the starship gets close to the star and velocity is close to zero, the player can press [F] to visit the star.
-	From there, the player can undock from the starship and explore the star system freely. 
-	The starship can be salvaged to produce a Station Core, but this means there is no way to leave the system until a new starship is built. 
-	Extrasolar systems have no space stations. The player must build their own. 
-[x] Add splash screen and main menu
-    Continue (loads most recent save, does not appear if there are no saves)
-		New Game
-		  Map/Seed
-		Load
-		Settings
-		How to play
-[x] Clean up escape menus
-    Allow multiple saves per type. For instance, the player can start as many new "Solar System" games as they like, and they can be saved separately. The map/seed is just a property of the game save set on creation.
-[x] WSAD navigation in the main menu and pause menu
-[x] Move the ISS south of Earth in the Solar System maps so it's easier to dock
-[x] Starship salvage bug: Salvaging gives a Station Core but doesn't remove the starship, so the player can reattach it and still leave the system. 
-[x] Clean up icons. The dimensions and colors of the mineral and science icons don't look right.
-[x] Only take damage from debris fields when moving through them. Faster movement causes more damage. Same rule for asteroids. 
-[x] When directly on top of an asteroid, no minerals are collected. Fix this. 
-[x] When upgrading hold space, the new space should be empty. It appears to be full of minerals. 
-[x] When science is handed in to a station it produces "Research". The amount of research per unit of science is proportional to how far away the science's source planet is from the station. The icon for research is an atom (like the React logo).
-
-[x] Update the station menu to place some items in submenus. Follow this structure:
-Services
-	Refuel
-	O2 Resupply
-	Hull Repair
-	Remote Refuel
-	Remote O2
-Volunteer Work
-Science
-	Collect Science
-	Give Science
-Minerals
-	Collect Minerals
-	Give Minerals
-Cargo
-	Pick Up Cargo
-	Deliver Cargo
-Rename Station
+A[ ] Dynamic lighting. Shade objects based on sun direction (support multiple suns). 
+    Objects close to the sun are shaded in full phase and distant objects are shaded in more of a cresent, as if the sun is behind them.
+B[x] Upgradable mineral harvesting speed
+C[x] Mineral pickups between planets. Randomly scatter minerals throughout the system that the player can pick up. 
+D[x] Show science icons to the left of planet names and show mineral icons on top of asteroids
+E[x] Warn when life support is running low
+F[ ] Mouse navigation. Several possible approaches. 
+    RTS style waypoint navigation (like Cosmoteer)
+		Directional navigation (like Delta-V)
+		Point-and-thrust navigation. Ship always faces the cursor and clicking fires the thruster. 

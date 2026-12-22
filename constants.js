@@ -44,6 +44,8 @@ export const INTERACT_RANGE = 60; // distance to station center for interaction
 export const LIFE_SUPPORT_MAX = 100;
 export const LIFE_SUPPORT_DRAIN = 0.75; // per second
 export const LIFE_SUPPORT_NO_FUEL_MULT = 20; // O2 drain multiplier when fuel is empty
+export const LIFE_SUPPORT_WARN = 0.25; // fraction of max O2 at which the low life support warning shows
+export const LIFE_SUPPORT_CRITICAL = 0.1; // fraction of max O2 at which the warning turns critical
 
 // World generation
 export const CHUNK_SIZE = 2000;
@@ -93,6 +95,14 @@ export const MINERAL_DEBRIS_RANGE = 100; // distance from debris center to colle
 export const STATION_MINERAL_CAP_BASE = 30; // base overflow mineral cap for asteroid stations
 export const STATION_MINERAL_CAP_PER_LV = 20; // additional overflow cap per level
 
+// Mineral pickups — loose minerals floating between planets
+export const MINERAL_PICKUP_MAX_PER_CHUNK = 3; // most pickups a chunk can hold
+export const MINERAL_PICKUP_MIN_AMOUNT = 3;
+export const MINERAL_PICKUP_MAX_AMOUNT = 10;
+export const MINERAL_PICKUP_RANGE = 45; // distance from the ship's center at which a pickup is collected
+export const MINERAL_PICKUP_RESPAWN = 600; // seconds before a collected pickup comes back
+export const MINERAL_PICKUP_PRESET_MARGIN = 2000; // preset maps get pickups this far past their farthest object
+
 // Cargo
 export const CARGO_CAPACITY = 100; // ship max hold (minerals + cargo combined)
 export const CARGO_SEARCH_RANGE = 8000; // range to find destination stations for cargo gen
@@ -131,6 +141,16 @@ export const SHIP_UPGRADES = [
 		baseCost: 20,
 		costMult: 1.5,
 		baseEffect: 20,
+		effectDecay: 0.7,
+		minLevel: 2,
+		maxPerLv: 1,
+	},
+	{
+		id: 'mining',
+		name: 'Mining Laser',
+		baseCost: 15,
+		costMult: 1.5,
+		baseEffect: 0.5, // fraction added to the ship's mineral harvesting rate
 		effectDecay: 0.7,
 		minLevel: 2,
 		maxPerLv: 1,
