@@ -15,6 +15,7 @@ export const AUTO_FLIP_MAX_SPIN = 3; // rad/s, fastest auto flip will turn the s
 // Gravity
 export const GRAVITY_STRENGTH = 512;
 export const GRAVITY_RANGE_MULT = 8;
+export const MAX_GRAVITY_RANGE = 180 * GRAVITY_RANGE_MULT; // gravity range of the largest planet
 
 // Planet damage & drag
 export const PLANET_DPS_BASE = 60;
@@ -43,7 +44,6 @@ export const INTERACT_RANGE = 60; // distance to station center for interaction
 export const LIFE_SUPPORT_MAX = 100;
 export const LIFE_SUPPORT_DRAIN = 0.75; // per second
 export const LIFE_SUPPORT_NO_FUEL_MULT = 20; // O2 drain multiplier when fuel is empty
-export const LIFE_SUPPORT_REFILL = 10; // per second when near a station
 
 // World generation
 export const CHUNK_SIZE = 2000;
@@ -75,7 +75,6 @@ export const STATION_LEVEL_REQS = [
 ];
 export const STATION_VOLUNTEER_AMOUNT = 2; // research + minerals gained per volunteer action
 export const STATION_HULL_REPAIR_LV = 2; // level required for hull repair
-export const STATION_HULL_REPAIR_RATE = 8; // HP/s
 export const STATION_REMOTE_REFUEL_LV = 3; // level required for proximity refueling
 export const STATION_REMOTE_O2_LV = 4; // level required for proximity life support
 
@@ -241,4 +240,8 @@ export const STATION_ARROW_MARGIN = 10;        // from the arrow's center to the
 export const STATION_ARROW_FADE_DIST = 12000;  // stations at least this far away get the dimmest arrow
 export const HB_WIDTH = 200;
 export const HB_HEIGHT = 10;
-export const VELOCITY_LINE_MAX = 300;
+
+/** World units are meters. Format a distance as "850 m" or "1.2 km". */
+export function formatDistance(d) {
+	return d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.floor(d)} m`;
+}

@@ -16,8 +16,8 @@ export function renderAsteroid(ctx, sx, sy, obj, gameTime) {
 	ctx.restore();
 }
 
-export function generateAsteroid(rng, wx, wy, angle) {
-	const radius = 15 + rng() * 40;
+/** A lumpy outline around a circle of this radius. */
+export function asteroidVerts(rng, radius) {
 	const verts = [];
 	const n = 7 + Math.floor(rng() * 5);
 	for (let j = 0; j < n; j++) {
@@ -25,6 +25,12 @@ export function generateAsteroid(rng, wx, wy, angle) {
 		const r = radius * (0.7 + rng() * 0.5);
 		verts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
 	}
+	return verts;
+}
+
+export function generateAsteroid(rng, wx, wy, angle) {
+	const radius = 15 + rng() * 40;
+	const verts = asteroidVerts(rng, radius);
 	const shade = Math.floor(40 + rng() * 50);
 	return {
 		type: 'asteroid',

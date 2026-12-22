@@ -1,25 +1,30 @@
-import { ship, stationCollecting, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode, setIdealRocketMode, rotateWithShip, setRotateWithShip, smoothCamera, setSmoothCamera, uiScale, setUiScale, fittedUiScale, resetShip, resetShipTo, resetGameTime, setGameTime, universe, resetUniverse, zoom, setZoom } from './state.js';
 import {
-	CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE, RESEARCH_DIST_SCALE,
-	INTERSTELLAR_STAR_VISIT_RANGE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
+	ship, stationCollecting, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode,
+	setIdealRocketMode, rotateWithShip, setRotateWithShip, smoothCamera, setSmoothCamera, uiScale, setUiScale,
+	fittedUiScale, resetShip, resetShipTo, setGameTime, universe, resetUniverse, interstellarSeedFor, zoom, setZoom,
+} from './state.js';
+import {
+	CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE, RESEARCH_DIST_SCALE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
+	MAX_GRAVITY_RANGE, STARSHIP_COMPONENT_TYPES,
+	formatDistance,
 } from './constants.js';
 import {
-	WORLD_SEED, initialMap, hasInitialSeed, starLayers, clouds, generateChunk, getVisibleObjects,
-	resetWorld, resetWorldPreset, worldMode, presetSpawn, presetName, activePreset,
-	getAllCachedStations, getSystemStations, addObjectToWorld, getInterstellarVisibleObjects, getCurrentSystemLayout,
-	getSystemSpawn, savedResearch,
+	WORLD_SEED, initialMap, hasInitialSeed, starLayers, clouds, objectsNear, getVisibleObjects,
+	resetWorld, resetWorldPreset, worldMode, presetName, activePreset,
+	getAllCachedStations, getSystemStations, getInterstellarVisibleObjects, getCurrentSystemLayout,
+	getSystemSpawn, serializeStation, restoreStations, placeStarship,
 } from './world.js';
 import { applyCamera, snapCamera, updateCamera, viewHalfExtent } from './camera.js';
 import { update, requestRespawn } from './update.js';
-import { justPressed, consumeWheelDelta } from './input.js';
+import { clearJustPressed, consumeWheelDelta } from './input.js';
 import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName } from './saves.js';
 import { openMenu, openPanel, closeMenu, isMenuVisible, onPanelShow, setMenuStatus } from './menu.js';
-import { registerStationName, lookupStationName, shipFuelMax, shipO2Max, getUpgradeBonus } from './objects/station.js';
-import { generateStarship, renderStarship } from './objects/starship.js';
+import { registerStationName, shipFuelMax, shipO2Max } from './objects/station.js';
+import { renderStarship } from './objects/starship.js';
 import { renderShip, renderTrajectory, renderOrbitalVector, renderDamageFlash, renderDamageTint, renderRefuelLines } from './render-ship.js';
 import { renderNebulae, renderStars, renderSpaceObjects, renderExplosion } from './render-world.js';
 import {
-	renderMinimap, renderStationArrows, renderHealthBar, renderFuelBar, renderLifeSupportBar,
+	renderMinimap, renderStationArrows, renderStatusBars,
 	renderGameOver, renderInteractPrompt, renderInteractMenu, renderScienceIndicator,
 	renderScienceCounter, renderInventory, renderStationCoreHUD,
 } from './render-hud.js';
@@ -95,6 +100,9 @@ let inGame = false;    // false on the title screens
 let saveKey = null;    // save slot of the current game
 let saveName = '';
 let busy = false;      // a game is being started or loaded
+let autosaveNotifyTime = 0; // seconds left showing autosaveNotice
+let autosaveNotice = '';
+let showChunkBorders = false; // debug: cheat.chunks()
 
 function randomSeed() {
 	return 1 + Math.floor(Math.random() * 2147483646);
@@ -125,17 +133,16 @@ async function startNewGame() {
 			// Set before generating anything: only the home system gets stations
 			universe.homeSystemSeed = seed;
 			resetWorld(seed);
-			const spawn = getSystemSpawn();
-			resetShipTo(spawn.x, spawn.y, spawn.angle);
 		} else {
 			await resetWorldPreset(map);
 			universe.homeSystemSeed = randomSeed();
 			universe.homePresetMap = map;
-			resetShipTo(presetSpawn.x, presetSpawn.y, presetSpawn.angle);
 		}
+		const spawn = getSystemSpawn();
+		resetShipTo(spawn.x, spawn.y, spawn.angle);
 		universe.currentSystemSeed = universe.homeSystemSeed;
-		universe.interstellarSeed = (universe.homeSystemSeed * 7 + 13) >>> 0;
-		resetGameTime();
+		universe.interstellarSeed = interstellarSeedFor(universe.homeSystemSeed);
+		setGameTime(0);
 
 		const world = map === 'procedural' ? `Seed ${WORLD_SEED}` : mapLabel(map);
 		enterGame(newSaveKey(), uniqueSaveName(world, saveTitle));
@@ -301,25 +308,8 @@ const AUTOSAVE_INTERVAL = 30000; // auto-save every 30 seconds
 
 /** Write the current game to its slot. Returns an error message, or null on success. */
 function saveGame() {
-	const stations = getAllCachedStations();
-	// Save all generated stations so level, research, and minerals are preserved
-	const modifiedStations = stations.map(s => ({
-		id: s.id, x: s.x, y: s.y, name: s.name, basePrefix: s.basePrefix,
-		level: s.level, storedResearch: s.storedResearch, storedMinerals: s.storedMinerals,
-		coresAvailable: s.coresAvailable || 0,
-		componentSold: s.componentSold || false,
-		totalDocks: s.totalDocks, lastVisitTime: s.lastVisitTime,
-		availableCargo: s.availableCargo || [],
-		lastCargoGenTime: s.lastCargoGenTime || -9999,
-		science: s.science || {},
-		// Save full generation data for dynamically deployed stations
-		baseSize: s.baseSize, baseArms: s.baseArms, baseColor: s.baseColor,
-		angle: s.angle, spin: s.spin, color: s.color,
-		isDynamic: s.isDynamic || false,
-		onAsteroid: s.onAsteroid || null,
-		minedMinerals: s.minedMinerals || 0,
-	}));
-
+	// nearStar is worked out again every frame
+	const { nearStar, ...savedUniverse } = universe;
 	const save = {
 		version: 3,
 		name: saveName,
@@ -328,21 +318,7 @@ function saveGame() {
 		worldSeed: WORLD_SEED,
 		presetMap: activePreset,
 		gameTime,
-		universe: {
-			mode: universe.mode,
-			homeSystemSeed: universe.homeSystemSeed,
-			homePresetMap: universe.homePresetMap || null,
-			currentSystemSeed: universe.currentSystemSeed,
-			currentSystemLabel: universe.currentSystemLabel,
-			interstellarSeed: universe.interstellarSeed,
-			starshipPlaced: universe.starshipPlaced,
-			starshipX: universe.starshipX, starshipY: universe.starshipY,
-			starshipAngle: universe.starshipAngle,
-			interstellarX: universe.interstellarX, interstellarY: universe.interstellarY,
-			interstellarVx: universe.interstellarVx, interstellarVy: universe.interstellarVy,
-			interstellarAngle: universe.interstellarAngle,
-			visitedSystems: universe.visitedSystems,
-		},
+		universe: savedUniverse,
 		ship: {
 			x: ship.x, y: ship.y, vx: ship.vx, vy: ship.vy,
 			angle: ship.angle, angularVel: ship.angularVel,
@@ -353,7 +329,8 @@ function saveGame() {
 			dockedWithRamjet: ship.dockedWithRamjet,
 			hasStationCore: ship.hasStationCore,
 		},
-		stations: modifiedStations,
+		// Every station generated so far, so level, research, and minerals are preserved
+		stations: getAllCachedStations().map(serializeStation),
 	};
 
 	try {
@@ -397,94 +374,32 @@ async function loadGame(key) {
 		if (universe.homeSystemSeed == null) {
 			universe.homeSystemSeed = save.worldSeed || 0;
 			universe.currentSystemSeed = universe.homeSystemSeed;
-			universe.interstellarSeed = (universe.homeSystemSeed * 7 + 13) >>> 0;
+			universe.interstellarSeed = interstellarSeedFor(universe.homeSystemSeed);
 		}
 
-		// Restore ship
+		// Restore ship; older saves may lack some fields, which keep their starting values
 		resetShip();
 		const s = save.ship;
 		ship.x = s.x; ship.y = s.y;
 		ship.vx = s.vx; ship.vy = s.vy;
 		ship.angle = s.angle; ship.angularVel = s.angularVel;
 		ship.hp = s.hp; ship.fuel = s.fuel; ship.lifeSupport = s.lifeSupport;
-		ship.starshipComponents = s.starshipComponents || { Structure: false, Collector: false, Engine: false, Shielding: false };
+		if (s.starshipComponents) ship.starshipComponents = s.starshipComponents;
 		ship.dockedWithRamjet = s.dockedWithRamjet || false;
 		ship.science = s.science || {};
 		ship.minerals = s.minerals || 0;
 		ship.cargo = s.cargo || [];
-		ship.upgrades = s.upgrades || { hull: 0, cargo: 0, fuel: 0, o2: 0, engine: 0, rcs: 0, autoflip: 0 };
+		Object.assign(ship.upgrades, s.upgrades);
 		ship.hasStationCore = s.hasStationCore || false;
 
 		// Restore game time
 		setGameTime(save.gameTime || 0);
 
-		// Restore station state — generate chunks around saved stations, then overlay data
-		for (const saved of (save.stations || [])) {
-			// Register name so cargo lookups work immediately
-			const sid = saved.id || `st_${Math.round(saved.x)}_${Math.round(saved.y)}`;
-			registerStationName({ id: sid, name: saved.name });
-			if (saved.isDynamic) {
-				// Re-create dynamically deployed stations
-				addObjectToWorld({
-					type: 'station',
-					id: saved.id || `st_${Math.round(saved.x)}_${Math.round(saved.y)}`,
-					x: saved.x, y: saved.y,
-					baseSize: saved.baseSize, size: saved.baseSize,
-					baseArms: saved.baseArms, arms: saved.baseArms,
-					angle: saved.angle, spin: saved.spin,
-					baseColor: saved.baseColor,
-					color: saved.color,
-					basePrefix: saved.basePrefix,
-					name: saved.name,
-					level: saved.level,
-					storedResearch: savedResearch(saved),
-					storedMinerals: saved.storedMinerals,
-					coresAvailable: saved.coresAvailable || 0,
-					componentSold: saved.componentSold || false,
-					totalDocks: saved.totalDocks,
-					lastVisitTime: saved.lastVisitTime,
-					science: saved.science || {},
-					availableCargo: saved.availableCargo || [],
-					lastCargoGenTime: saved.lastCargoGenTime || -9999,
-					isDynamic: true,
-					onAsteroid: saved.onAsteroid || null,
-					minedMinerals: saved.minedMinerals || 0,
-				});
-			} else {
-				// Find the matching station by id or position and overlay saved state
-				const cx = Math.floor(saved.x / CHUNK_SIZE);
-				const cy = Math.floor(saved.y / CHUNK_SIZE);
-				const objs = generateChunk(cx, cy);
-				for (const obj of objs) {
-					if (obj.type === 'station' && (obj.id === sid || (Math.abs(obj.x - saved.x) < 1 && Math.abs(obj.y - saved.y) < 1))) {
-						obj.id = saved.id || `st_${Math.round(saved.x)}_${Math.round(saved.y)}`;
-						obj.level = saved.level;
-						obj.name = saved.name;
-						obj.storedResearch = savedResearch(saved);
-						obj.storedMinerals = saved.storedMinerals;
-						obj.coresAvailable = saved.coresAvailable || 0;
-						obj.componentSold = saved.componentSold || false;
-						obj.totalDocks = saved.totalDocks;
-						obj.lastVisitTime = saved.lastVisitTime;
-						obj.science = saved.science || {};
-						obj.availableCargo = saved.availableCargo || [];
-						obj.lastCargoGenTime = saved.lastCargoGenTime || -9999;
-						obj.onAsteroid = saved.onAsteroid || null;
-						obj.minedMinerals = saved.minedMinerals || 0;
-						break;
-					}
-				}
-			}
-		}
+		restoreStations(save.stations);
 
 		// Re-create the ramjet if it was left in the current system. An attached one is part of the ship.
 		if (universe.starshipPlaced && !ship.dockedWithRamjet && universe.mode === 'local') {
-			const ramjet = generateStarship(
-				universe.starshipX || 0,
-				universe.starshipY || 0,
-				universe.starshipAngle || 0
-			);
-			addObjectToWorld(ramjet);
+			placeStarship(universe.starshipX || 0, universe.starshipY || 0, universe.starshipAngle || 0);
 		}
 
 		enterGame(key, saveTitle(save));
@@ -606,10 +521,6 @@ function init() {
 	requestAnimationFrame(loop);
 }
 
-// --- Autosave notification ---
-let autosaveNotifyTime = 0;
-let autosaveNotice = '';
-
 // --- Title screen background ---
 
 function drawTitleBackground(now) {
@@ -683,8 +594,9 @@ function draw() {
 				const dx = universe.nearStar.x - ship.x;
 				const dy = universe.nearStar.y - ship.y;
 				const dist = Math.sqrt(dx * dx + dy * dy);
-				ctx.fillText(`Nearest: ${universe.nearStar.name} (${Math.floor(dist)})`, 16, 98);
-				if (dist < universe.nearStar.radius + INTERSTELLAR_STAR_VISIT_RANGE && vel < INTERSTELLAR_STAR_VISIT_MAX_VEL) {
+				ctx.fillText(`Nearest: ${universe.nearStar.name} (${formatDistance(dist)})`, 16, 98);
+				// nearStar is only set within visiting range
+				if (vel < INTERSTELLAR_STAR_VISIT_MAX_VEL) {
 					const pulse = 0.6 + Math.sin(gameTime * 4) * 0.2;
 					ctx.fillStyle = `rgba(180,220,255,${pulse})`;
 					ctx.font = '13px "Courier New", monospace';
@@ -745,9 +657,12 @@ function draw() {
 			}
 			renderGameOver(ctx, cx, cy, ship);
 		} else {
+			// Planets that can pull on the ship, wherever they are on screen
+			const planets = objectsNear(ship.x, ship.y, Math.max(viewHalfExtent(canvas, z), MAX_GRAVITY_RANGE))
+				.filter(obj => obj.type === 'planet');
 			renderExplosion(ctx, cx, cy, explosionParts, ship, gameTime);
-			renderTrajectory(ctx, cx, cy, ship, visibleObjects);
-			renderOrbitalVector(ctx, cx, cy, ship, visibleObjects);
+			renderTrajectory(ctx, cx, cy, ship, planets);
+			renderOrbitalVector(ctx, cx, cy, ship, planets);
 			if (ship.dockedWithRamjet) {
 				renderStarship(ctx, cx, cy, { angle: ship.angle, x: ship.x, y: ship.y, name: '', thrusting: thrusters.mainDrive, showDockedShip: false }, gameTime);
 			}
@@ -766,11 +681,9 @@ function draw() {
 		drawUi((canvas, cx, cy, ui) => {
 			renderScienceCounter(ctx, cx, cy, ship, gameTime, z / ui);
 
-			renderMinimap(ctx, canvas, visibleObjects, ship, generateChunk);
+			renderMinimap(ctx, canvas, visibleObjects, ship);
 			renderStationArrows(ctx, canvas, getSystemStations(), ship, z / ui);
-			renderHealthBar(ctx, canvas, ship);
-			renderFuelBar(ctx, canvas, ship);
-			renderLifeSupportBar(ctx, canvas, ship);
+			renderStatusBars(ctx, canvas, ship);
 			renderScienceIndicator(ctx, canvas, ship, visibleObjects, gameTime);
 			renderInteractPrompt(ctx, cx, cy, ship, gameTime);
 			renderInteractMenu(ctx, canvas, ship, gameTime);
@@ -833,7 +746,6 @@ function draw() {
 			ctx.fillText(autosaveNotice, canvas.width - 16, canvas.height - 16);
 			ctx.textAlign = 'start';
 		});
-		autosaveNotifyTime -= 1 / 60; // approximate frame-based decay
 	}
 }
 
@@ -923,7 +835,7 @@ function loop(now) {
 	if (!inGame) {
 		syncGameOver();
 		consumeWheelDelta();
-		for (const k in justPressed) delete justPressed[k];
+		clearJustPressed();
 		drawTitleBackground(now);
 		return;
 	}
@@ -934,7 +846,9 @@ function loop(now) {
 		showRenameDialog();
 	}
 
-	update(now, canvas, speedEl);
+	update(frameTime, canvas);
+	speedEl.textContent = Math.hypot(ship.vx, ship.vy).toFixed(1);
+	autosaveNotifyTime = Math.max(0, autosaveNotifyTime - frameTime);
 	syncGameOver();
 
 	// update() asks for the pause menu on Escape
@@ -945,9 +859,6 @@ function loop(now) {
 }
 
 init();
-
-// ── Debug flags ──
-let showChunkBorders = false;
 
 // ── Cheat Commands (available in browser dev console as window.cheat.*) ──
 
@@ -987,7 +898,7 @@ window.cheat = {
 		return 'Station Core added to inventory.';
 	},
 	addComponent(name) {
-		const valid = ['Structure', 'Collector', 'Engine', 'Shielding'];
+		const valid = STARSHIP_COMPONENT_TYPES;
 		if (!name) {
 			valid.forEach(c => { ship.starshipComponents[c] = true; });
 			return 'All ramjet components added: ' + valid.join(', ');
@@ -997,13 +908,8 @@ window.cheat = {
 		return `${name} component added.`;
 	},
 	spawnRamjet() {
-		const ramjet = generateStarship(ship.x + 150, ship.y, ship.angle);
-		addObjectToWorld(ramjet);
-		universe.starshipPlaced = true;
-		universe.starshipX = ramjet.x;
-		universe.starshipY = ramjet.y;
-		universe.starshipAngle = ramjet.angle;
-		return `Ramjet spawned at (${Math.round(ramjet.x)}, ${Math.round(ramjet.y)}).`;
+		placeStarship(ship.x + 150, ship.y, ship.angle);
+		return `Ramjet spawned at (${Math.round(universe.starshipX)}, ${Math.round(universe.starshipY)}).`;
 	},
 	godMode(on) {
 		if (on === undefined) on = !godMode;

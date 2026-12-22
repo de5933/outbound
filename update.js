@@ -1,36 +1,53 @@
 import {
-	SHIP_MAX_HP, RCS_FORCE, RCS_TORQUE, MAIN_DRIVE_FORCE, AUTO_FLIP_MAX_SPIN,
-	GRAVITY_STRENGTH, GRAVITY_RANGE_MULT, CHUNK_SIZE,
-	FUEL_MAX, RCS_FUEL_RATE, ROTATION_FUEL_RATE, MAIN_DRIVE_FUEL_RATE,
+	RCS_FORCE, RCS_TORQUE, MAIN_DRIVE_FORCE, AUTO_FLIP_MAX_SPIN,
+	GRAVITY_RANGE_MULT, MAX_GRAVITY_RANGE, CHUNK_SIZE,
+	RCS_FUEL_RATE, ROTATION_FUEL_RATE, MAIN_DRIVE_FUEL_RATE,
 	REFUEL_RATE, REFUEL_RANGE, INTERACT_RANGE,
-	LIFE_SUPPORT_MAX, LIFE_SUPPORT_DRAIN, LIFE_SUPPORT_NO_FUEL_MULT,
+	LIFE_SUPPORT_DRAIN, LIFE_SUPPORT_NO_FUEL_MULT,
 	PLANET_DPS_BASE, PLANET_DPS_DEPTH, PLANET_DRAG_BASE, PLANET_DRAG_DEPTH,
 	IMPACT_SAFE_SPEED, IMPACT_REF_SPEED, DEBRIS_IMPACT_DPS, ASTEROID_IMPACT_DPS,
-	STATION_HULL_REPAIR_LV, STATION_HULL_REPAIR_RATE,
 	STATION_REMOTE_REFUEL_LV, STATION_REMOTE_O2_LV,
 	SCIENCE_COLLECT_RATE, MINERAL_COLLECT_RATE, MINERAL_COLLECT_RANGE,
 	MINERAL_DEBRIS_RATE, MINERAL_DEBRIS_RANGE,
-	STATION_MINERAL_CAP_BASE, STATION_MINERAL_CAP_PER_LV,
 	CARGO_SEARCH_RANGE, CARGO_GEN_INTERVAL,
 	STATION_CORE_MIN_DIST, STATION_CORE_PLANET_CLEARANCE,
 	SYSTEM_BOUNDARY_GRAVITY, SYSTEM_BOUNDARY_FADE,
 	INTERSTELLAR_THRUST, INTERSTELLAR_ROTATION_SPEED,
-	INTERSTELLAR_CHUNK_SIZE, INTERSTELLAR_STAR_VISIT_RANGE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
+	INTERSTELLAR_STAR_VISIT_RANGE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
+	formatDistance,
 } from './constants.js';
-import { keys, justPressed, consumeWheelDelta } from './input.js';
+import { keys, justPressed, clearJustPressed, consumeWheelDelta } from './input.js';
 import { MINERAL_COLOR, readable } from './icons.js';
-import { ship, stationCollecting, thrusters, explosionParts, menuOpen, setMenuOpen, godMode, idealRocketMode, advanceGameTime, gameTime, spawnExplosion, universe, zoom, setZoom } from './state.js';
-import { generateChunk, worldMode, presetSpawn, addObjectToWorld, mulberry32, generateInterstellarChunkAt, getHomeStar, switchToSystem, switchToInterstellar, getCurrentSystemLayout, getSystemSpawn, removeStarships } from './world.js';
-import { generateStarship } from './objects/starship.js';
-import { getStationMenuItems, executeMenuItem, getScienceEntries, giveScience, generateStation, generateStationCargo, shipMass, pickUpCargoItem, shipCargoFree, levelReqs, tryLevelUp, getUpgradeBonus, getStationScienceEntries, collectStationScienceEntry, stationMaxDockSpeed } from './objects/station.js';
-
-let lastTime = performance.now();
+import {
+	ship, stationCollecting, thrusters, resetThrusters, explosionParts, menuOpen, setMenuOpen, godMode, idealRocketMode,
+	advanceGameTime, gameTime, spawnExplosion, universe, zoom, setZoom, resetShipTo,
+} from './state.js';
+import {
+	objectsNear, gravityAt, addObjectToWorld, mulberry32, starsNear, switchToSystem, switchToInterstellar,
+	getCurrentSystemLayout, getSystemSpawn, placeStarship, removeStarships,
+} from './world.js';
+import {
+	getStationMenuItems, executeMenuItem, getScienceEntries, giveScience, generateStation, generateStationCargo,
+	shipMass, pickUpCargo, shipCargoFree, levelReqs, tryLevelUp, getUpgradeBonus, getStationScienceEntries,
+	collectStationScience, stationMaxDockSpeed, stationDrawSize, stationMineralCap, getHoldItems,
+	shipFuelMax, shipO2Max, shipMaxHp,
+} from './objects/station.js';
 
 // Stands in for the ramjet as the nearest dockable object while the ship is carrying it
 const ATTACHED_RAMJET = { type: 'starship' };
 
+// Interstellar stars are smaller than this, so a search this much past the visit range finds every star in range
+const INTERSTELLAR_STAR_MAX_RADIUS = 20;
+
 // True while a star system is being entered from interstellar space
 let enteringSystem = false;
+
+// Set by the game-over Respawn button; consumed on the next death-state update
+let respawnRequested = false;
+
+export function requestRespawn() {
+	respawnRequested = true;
+}
 
 /** Damage per second from touching rocks at a given speed, where `dps` applies at the reference speed. */
 function impactDps(dps, speed) {
@@ -46,526 +63,364 @@ function checkNumberKey() {
 	return -1;
 }
 
-// Set by the game-over Respawn button; consumed on the next death-state update
-let respawnRequested = false;
-
-export function requestRespawn() {
-	respawnRequested = true;
+function showMessage(text, seconds = 3) {
+	ship.deployMessage = text;
+	ship.deployMessageTime = seconds;
 }
 
-export function update(now, canvas, speedEl) {
-	const dt = Math.min((now - lastTime) / 1000, 0.05);
-	lastTime = now;
+function die(cause) {
+	ship.dead = true;
+	ship.deathTime = 0;
+	ship.deathCause = cause;
+	resetThrusters();
+}
 
-	// Effective stats with upgrade bonuses
-	const effFuelMax = FUEL_MAX + getUpgradeBonus(ship, 'fuel');
-	const effO2Max = LIFE_SUPPORT_MAX + getUpgradeBonus(ship, 'o2');
-	const currentMass = shipMass(ship, idealRocketMode);
-	const effRCS = (RCS_FORCE + getUpgradeBonus(ship, 'rcs')) / currentMass;
-	const effDrive = (MAIN_DRIVE_FORCE + getUpgradeBonus(ship, 'engine')) / currentMass;
-	const effTorque = RCS_TORQUE / currentMass;
-	ship.maxHp = SHIP_MAX_HP + getUpgradeBonus(ship, 'hull');
+// ── Menus ──────────────────────────────────────────────────
+
+/** Move a selection with W/S or the arrow keys, wrapping round a list of `count` rows. */
+function stepSelection(index, count) {
+	if (count <= 0) return 0;
+	index = Math.max(0, Math.min(index, count - 1));
+	if (justPressed['KeyW'] || justPressed['ArrowUp']) index--;
+	if (justPressed['KeyS'] || justPressed['ArrowDown']) index++;
+	return (index + count) % count;
+}
+
+/**
+ * Navigate a station menu where only selectable items can be chosen, with W/S or a number key for
+ * the nth selectable item. Returns the item activated this frame, or null.
+ */
+function navigateMenu(items, indexKey) {
+	const selectable = items.flatMap((item, i) => (item.selectable ? [i] : []));
+	if (!selectable.length) return null;
+	const pos = stepSelection(Math.max(0, selectable.indexOf(ship[indexKey])), selectable.length);
+	ship[indexKey] = selectable[pos];
+	const num = checkNumberKey();
+	if (num > 0 && num <= selectable.length) return items[selectable[num - 1]];
+	return justPressed['Space'] ? items[ship[indexKey]] : null;
+}
+
+/** Navigate a sub-menu listing an "All" row, then one row per entry. Space hands `take` 'all' or the entry. */
+function navigateListMenu(indexKey, entries, take) {
+	ship[indexKey] = stepSelection(ship[indexKey], entries.length + 1);
+	if (justPressed['Space']) take(ship[indexKey] === 0 ? 'all' : entries[ship[indexKey] - 1]);
+}
+
+function closeListMenus() {
+	ship.collectScienceMenuOpen = false;
+	ship.collectScienceMenuIndex = 0;
+	ship.scienceMenuOpen = false;
+	ship.scienceMenuIndex = 0;
+	ship.cargoMenuOpen = false;
+	ship.cargoMenuIndex = 0;
+}
+
+function undock() {
+	ship.interacting = false;
+	ship.interactStation = null;
+	ship.stationSubMenu = null;
+	ship.subMenuIndex = 0;
+	closeListMenus();
+}
+
+/** Handle input in the docked station menu and whichever sub-menu is open. */
+function updateStationMenu() {
+	const station = ship.interactStation;
+	if (ship.collectScienceMenuOpen) {
+		navigateListMenu('collectScienceMenuIndex', getStationScienceEntries(station).map(e => e.key),
+			key => collectStationScience(station, ship, key));
+		if (!getStationScienceEntries(station).length) closeListMenus();
+	} else if (ship.cargoMenuOpen) {
+		navigateListMenu('cargoMenuIndex', station.availableCargo.map((c, i) => i),
+			index => pickUpCargo(ship, station, index));
+		if (!station.availableCargo.length || shipCargoFree(ship) <= 0) closeListMenus();
+	} else if (ship.scienceMenuOpen) {
+		navigateListMenu('scienceMenuIndex', getScienceEntries(ship, station).map(e => e.key),
+			key => giveScience(ship, station, key));
+		if (!getScienceEntries(ship, station).length) closeListMenus();
+	} else if (ship.stationSubMenu) {
+		const category = getStationMenuItems(station, ship).find(m => m.id === ship.stationSubMenu);
+		const item = category && navigateMenu(category.items, 'subMenuIndex');
+		if (item) executeMenuItem(item.id, station, ship);
+	} else {
+		const item = navigateMenu(getStationMenuItems(station, ship), 'menuIndex');
+		if (item && item.isCategory) {
+			ship.stationSubMenu = item.id;
+			ship.subMenuIndex = 0;
+		} else if (item) {
+			executeMenuItem(item.id, station, ship);
+		}
+	}
+}
+
+/** Escape and Tab go back one level in station menus; otherwise Escape pauses. Returns true if the key was used. */
+function handleBackKey() {
+	if (!justPressed['Escape'] && !justPressed['Tab']) return false;
+	if (ship.collectScienceMenuOpen || ship.scienceMenuOpen || ship.cargoMenuOpen) {
+		closeListMenus();
+	} else if (ship.stationSubMenu) {
+		ship.stationSubMenu = null;
+		ship.subMenuIndex = 0;
+	} else if (ship.interacting) {
+		undock();
+	} else if (justPressed['Escape']) {
+		setMenuOpen(true); // menu.js takes over the keys
+	} else {
+		return false;
+	}
+	return true;
+}
+
+// ── Inventory ──────────────────────────────────────────────
+
+function closeInventory() {
+	ship.inventoryOpen = false;
+	ship.inventoryIndex = 0;
+	ship.deployConfirm = false;
+}
+
+function toggleInventory() {
+	if (ship.inventoryOpen) closeInventory();
+	else if (!menuOpen && !ship.dead && !ship.interacting) {
+		ship.inventoryOpen = true;
+		ship.inventoryIndex = 0;
+	}
+}
+
+function updateInventory() {
+	if (ship.deployConfirm) {
+		if (justPressed['KeyY']) {
+			ship.deployConfirm = false;
+			deployStationCore();
+		} else if (justPressed['KeyN'] || justPressed['Escape']) {
+			ship.deployConfirm = false;
+		}
+		return;
+	}
+	if (justPressed['Escape'] || justPressed['Tab']) {
+		closeInventory();
+		return;
+	}
+
+	const items = getHoldItems(ship);
+	ship.inventoryIndex = stepSelection(ship.inventoryIndex, items.length);
+	const sel = items[ship.inventoryIndex];
+	if (!sel) return;
+	const use = justPressed['Space'];
+	const jettison = justPressed['Delete'] || justPressed['Backspace'];
+
+	if (sel.type === 'minerals' || sel.type === 'cargo') {
+		// Space and Delete both jettison
+		if (!use && !jettison) return;
+		if (sel.type === 'minerals') ship.minerals = 0;
+		else ship.cargo.splice(sel.index, 1);
+	} else if (sel.type === 'core') {
+		if (use) ship.deployConfirm = true;
+		else if (jettison) ship.hasStationCore = false;
+	} else if (use && sel.type === 'assemble') {
+		if (universe.starshipPlaced) {
+			showMessage('You already have a starship');
+		} else {
+			placeStarship(ship.x + 100, ship.y, ship.angle);
+			for (const c in ship.starshipComponents) ship.starshipComponents[c] = false;
+			showMessage('Bussard Ramjet assembled!');
+		}
+		closeInventory();
+	} else if (use && sel.type === 'launch-interstellar') {
+		closeInventory();
+		launchInterstellar();
+	} else if (use && sel.type === 'salvage-ramjet') {
+		if (ship.hasStationCore) {
+			showMessage('Already carrying a Station Core');
+		} else {
+			ship.dockedWithRamjet = false;
+			ship.hasStationCore = true;
+			universe.starshipPlaced = false;
+			removeStarships();
+			showMessage('Starship salvaged for Station Core');
+		}
+		closeInventory();
+	}
+}
+
+/** Why a station can't be deployed at the ship's position, or the asteroid it would be built on, if any. */
+function checkDeploySite() {
+	let asteroid = null;
+	let asteroidDist = Infinity;
+	for (const obj of objectsNear(ship.x, ship.y, STATION_CORE_MIN_DIST)) {
+		const dist = Math.hypot(obj.x - ship.x, obj.y - ship.y);
+		if (obj.type === 'planet' && dist < obj.radius + STATION_CORE_PLANET_CLEARANCE) {
+			return { reason: 'Too close to a planet!' };
+		}
+		if (obj.type === 'station' && dist < STATION_CORE_MIN_DIST) {
+			return { reason: `Too close to ${obj.name}! (min ${formatDistance(STATION_CORE_MIN_DIST)})` };
+		}
+		if (obj.type === 'asteroid' && dist < obj.radius && dist < asteroidDist) {
+			asteroid = obj;
+			asteroidDist = dist;
+		}
+	}
+	return { asteroid };
+}
+
+/** Build a new Level 1 station at the ship's position from the core it carries. */
+function deployStationCore() {
+	const { reason, asteroid } = checkDeploySite();
+	if (reason) {
+		showMessage(reason);
+		return;
+	}
+	const rng = mulberry32(Math.floor(ship.x * 73856 + ship.y * 19349 + Date.now()));
+	const station = generateStation(rng, ship.x, ship.y, Math.random() * Math.PI * 2);
+	station.isDynamic = true;
+	// A station built on an asteroid mines it
+	if (asteroid) {
+		station.onAsteroid = { x: asteroid.x, y: asteroid.y, radius: asteroid.radius };
+		station.minedMinerals = 0;
+	}
+	addObjectToWorld(station);
+	ship.hasStationCore = false;
+	showMessage(asteroid ? 'Asteroid station deployed!' : 'Station Core deployed!');
+}
+
+// ── Docking ────────────────────────────────────────────────
+
+/** F: dock or undock, or attach or detach the ramjet. */
+function toggleDock() {
+	const target = ship.nearStation;
+	if (ship.interacting) {
+		undock();
+	} else if (target && target.type === 'starship') {
+		if (ship.dockedWithRamjet) {
+			// Detach — leave the ramjet here
+			ship.dockedWithRamjet = false;
+			placeStarship(ship.x, ship.y, ship.angle);
+			showMessage('Ramjet detached', 2);
+		} else {
+			// Attach — the ship carries the ramjet, so it is no longer an object in the world
+			ship.dockedWithRamjet = true;
+			removeStarships();
+			showMessage('Ramjet attached', 2);
+		}
+	} else if (target) {
+		const maxDock = stationMaxDockSpeed(target);
+		if (Math.hypot(ship.vx, ship.vy) > maxDock) {
+			showMessage(`Slow down: max ${Math.round(maxDock)} m/s`, 2);
+			return;
+		}
+		ship.interacting = true;
+		ship.interactStation = target;
+		ship.menuIndex = 0;
+		ship.deployConfirm = false;
+		// Halt all movement — momentum is dumped on docking
+		ship.vx = 0;
+		ship.vy = 0;
+		ship.angularVel = 0;
+		ship.autoFlipping = false;
+	}
+}
+
+/** While docked: stay put, refuel and resupply. */
+function updateDocked(dt, nearby) {
+	const station = ship.interactStation;
+	resetThrusters();
+	if (Math.hypot(station.x - ship.x, station.y - ship.y) > stationDrawSize(station) + INTERACT_RANGE + 20) {
+		undock();
+	}
+	const fuelMax = shipFuelMax(ship);
+	ship.refueling = true;
+	ship.refuelStations = ship.interacting && ship.fuel < fuelMax ? [station] : [];
+	ship.fuel = Math.min(fuelMax, ship.fuel + REFUEL_RATE * dt);
+	ship.lifeSupport = shipO2Max(ship);
+	// Stations keep collecting while the ship is docked
+	collectResources(dt, nearby, false);
+	advanceGameTime(dt);
+}
+
+// ── Respawn ────────────────────────────────────────────────
+
+function updateDead(dt) {
+	ship.deathTime += dt;
+	advanceGameTime(dt);
+	if (ship.deathCause === 'VESSEL DESTROYED') {
+		for (let i = explosionParts.length - 1; i >= 0; i--) {
+			const p = explosionParts[i];
+			p.x += p.vx * dt;
+			p.y += p.vy * dt;
+			p.vx *= 0.98;
+			p.vy *= 0.98;
+			p.life -= dt;
+			if (p.life <= 0) explosionParts.splice(i, 1);
+		}
+	} else {
+		// Life support death — the ship keeps drifting
+		ship.x += ship.vx * dt;
+		ship.y += ship.vy * dt;
+		ship.angle += ship.angularVel * dt;
+	}
+	if (respawnRequested || (ship.deathTime > 1.5 && keys['KeyR'])) {
+		respawnRequested = false;
+		respawn();
+	}
+}
+
+/** Start again at the system's spawn point with full tanks and an empty hold. Upgrades and ramjet parts are kept. */
+function respawn() {
+	const { upgrades, starshipComponents, dockedWithRamjet } = ship;
+	const spawn = getSystemSpawn();
+	resetShipTo(spawn.x, spawn.y, spawn.angle);
+	Object.assign(ship, { upgrades, starshipComponents, dockedWithRamjet });
+	ship.maxHp = shipMaxHp(ship);
+	ship.hp = ship.maxHp;
+	ship.fuel = shipFuelMax(ship);
+	ship.lifeSupport = shipO2Max(ship);
+}
+
+// ── Main update ────────────────────────────────────────────
+
+export function update(dt, canvas) {
+	ship.maxHp = shipMaxHp(ship);
 
 	// Zoom — +/- keys and mouse wheel
 	const wheel = consumeWheelDelta();
-	if (wheel < 0 || justPressed['Equal'] || justPressed['NumpadAdd']) {
-		setZoom(zoom * 1.15);
-	}
-	if (wheel > 0 || justPressed['Minus'] || justPressed['NumpadSubtract']) {
-		setZoom(zoom / 1.15);
-	}
+	if (wheel < 0 || justPressed['Equal'] || justPressed['NumpadAdd']) setZoom(zoom * 1.15);
+	if (wheel > 0 || justPressed['Minus'] || justPressed['NumpadSubtract']) setZoom(zoom / 1.15);
 
-	// Interstellar mode — completely different update
-	if (universe.mode === 'interstellar') {
-		updateInterstellar(dt, canvas, speedEl);
+	if (enteringSystem) {
+		clearJustPressed();
 		return;
 	}
-
-	// Inventory toggle — T opens/closes inventory
 	if (justPressed['KeyT']) {
-		if (ship.inventoryOpen) {
-			ship.inventoryOpen = false;
-			ship.inventoryIndex = 0;
-			ship.deployConfirm = false;
-		} else if (!menuOpen && !ship.dead && !ship.interacting) {
-			ship.inventoryOpen = true;
-			ship.inventoryIndex = 0;
-		}
-		for (const k in justPressed) delete justPressed[k];
+		toggleInventory();
+		clearJustPressed();
 		return;
 	}
-
-	// Inventory navigation while open
 	if (ship.inventoryOpen) {
-		// Build hold items list
-		const holdItems = [];
-		if (ship.minerals > 0) holdItems.push({ type: 'minerals' });
-		for (let i = 0; i < ship.cargo.length; i++) holdItems.push({ type: 'cargo', index: i });
-		if (ship.hasStationCore) holdItems.push({ type: 'core' });
-		const comps = ship.starshipComponents || {};
-		const compNames = ['Structure', 'Collector', 'Engine', 'Shielding'];
-		for (const c of compNames) { if (comps[c]) holdItems.push({ type: 'component', compName: c }); }
-		if (compNames.every(c => comps[c])) holdItems.push({ type: 'assemble' });
-		if (ship.dockedWithRamjet) {
-			holdItems.push({ type: 'launch-interstellar' });
-			holdItems.push({ type: 'salvage-ramjet' });
-		}
-
-		if (holdItems.length > 0) {
-			if (justPressed['KeyW'] || justPressed['ArrowUp']) {
-				ship.inventoryIndex = (ship.inventoryIndex - 1 + holdItems.length) % holdItems.length;
-			}
-			if (justPressed['KeyS'] || justPressed['ArrowDown']) {
-				ship.inventoryIndex = (ship.inventoryIndex + 1) % holdItems.length;
-			}
-
-			const sel = holdItems[ship.inventoryIndex];
-
-			// Deploy station core with Space
-			if (justPressed['Space'] && sel && sel.type === 'core') {
-				if (ship.deployConfirm) {
-					// Already confirming — Y/N handled below
-				} else {
-					ship.deployConfirm = true;
-				}
-			}
-
-			// Deploy confirmation (Y/N)
-			if (ship.deployConfirm) {
-				if (justPressed['KeyY']) {
-					const result = checkDeployBlocked(ship, canvas);
-					if (result.blocked) {
-						ship.deployMessage = result.reason;
-						ship.deployMessageTime = 3;
-						ship.deployConfirm = false;
-					} else {
-						deployStationCore(ship, canvas, result.asteroid);
-						ship.hasStationCore = false;
-						ship.deployMessage = result.asteroid
-							? 'Asteroid station deployed!'
-							: 'Station Core deployed!';
-						ship.deployMessageTime = 3;
-						ship.deployConfirm = false;
-						// Clamp index
-						const newCount = holdItems.length - 1;
-						if (ship.inventoryIndex >= newCount) ship.inventoryIndex = Math.max(0, newCount - 1);
-					}
-				} else if (justPressed['KeyN'] || justPressed['Escape']) {
-					ship.deployConfirm = false;
-				}
-			} else {
-				// Jettison with Delete/Backspace (not station core — use deploy instead)
-				if (justPressed['Delete'] || justPressed['Backspace']) {
-					if (sel) {
-						if (sel.type === 'minerals') {
-							ship.minerals = 0;
-						} else if (sel.type === 'cargo') {
-							ship.cargo.splice(sel.index, 1);
-						} else if (sel.type === 'core') {
-							ship.hasStationCore = false;
-						}
-						const newCount = holdItems.length - 1;
-						if (ship.inventoryIndex >= newCount) ship.inventoryIndex = Math.max(0, newCount - 1);
-					}
-				}
-
-				// Assemble starship with Space
-				if (justPressed['Space'] && sel && sel.type === 'assemble' && universe.starshipPlaced) {
-					ship.deployMessage = 'You already have a starship';
-					ship.deployMessageTime = 3;
-					ship.inventoryOpen = false;
-					ship.inventoryIndex = 0;
-				} else if (justPressed['Space'] && sel && sel.type === 'assemble') {
-					// Place ramjet at ship position
-					const ramjet = generateStarship(ship.x + 100, ship.y, ship.angle);
-					addObjectToWorld(ramjet);
-					universe.starshipPlaced = true;
-					universe.starshipX = ramjet.x;
-					universe.starshipY = ramjet.y;
-					universe.starshipAngle = ramjet.angle;
-					// Consume all components
-					ship.starshipComponents = { Structure: false, Collector: false, Engine: false, Shielding: false };
-					ship.deployMessage = 'Bussard Ramjet assembled!';
-					ship.deployMessageTime = 3;
-					ship.inventoryOpen = false;
-					ship.inventoryIndex = 0;
-				}
-
-				// Launch to interstellar space
-				if (justPressed['Space'] && sel && sel.type === 'launch-interstellar') {
-					ship.dockedWithRamjet = false;
-					universe.starshipPlaced = false; // it leaves this system with the ship
-					ship.inventoryOpen = false;
-					ship.inventoryIndex = 0;
-					switchToInterstellar();
-					stationCollecting.length = 0;
-					ship.x = universe.interstellarX || 0;
-					ship.y = universe.interstellarY || 0;
-					ship.vx = universe.interstellarVx || 0;
-					ship.vy = universe.interstellarVy || 0;
-					ship.angle = universe.interstellarAngle || 0;
-					ship.angularVel = 0;
-				}
-
-				// Salvage ramjet for station core
-				if (justPressed['Space'] && sel && sel.type === 'salvage-ramjet') {
-					if (ship.hasStationCore) {
-						ship.deployMessage = 'Already carrying a Station Core';
-					} else {
-						ship.dockedWithRamjet = false;
-						ship.hasStationCore = true;
-						universe.starshipPlaced = false;
-						removeStarships();
-						ship.deployMessage = 'Starship salvaged for Station Core';
-					}
-					ship.deployMessageTime = 3;
-					ship.inventoryOpen = false;
-					ship.inventoryIndex = 0;
-				}
-
-				// Jettison non-core, non-component, non-special items with Space too
-				if (justPressed['Space'] && sel && sel.type !== 'core' && sel.type !== 'component' && sel.type !== 'assemble' && sel.type !== 'launch-interstellar' && sel.type !== 'salvage-ramjet') {
-					if (sel.type === 'minerals') {
-						ship.minerals = 0;
-					} else if (sel.type === 'cargo') {
-						ship.cargo.splice(sel.index, 1);
-					}
-					const newCount = holdItems.length - 1;
-					if (ship.inventoryIndex >= newCount) ship.inventoryIndex = Math.max(0, newCount - 1);
-				}
-			}
-		}
-
-		if ((justPressed['Escape'] || justPressed['Tab']) && !ship.deployConfirm) {
-			ship.inventoryOpen = false;
-			ship.inventoryIndex = 0;
-		}
-
-		for (const k in justPressed) delete justPressed[k];
+		// In interstellar space the inventory can only be looked at
+		if (universe.mode === 'local') updateInventory();
+		else if (justPressed['Escape'] || justPressed['Tab']) closeInventory();
+		clearJustPressed();
 		return;
 	}
-
-	// Escape/Tab goes back one level in station menus; otherwise Escape pauses (menu.js takes over the keys)
-	const backKey = justPressed['Escape'] || justPressed['Tab'];
-	if (backKey) {
-		if (ship.interacting && ship.collectScienceMenuOpen) {
-			ship.collectScienceMenuOpen = false;
-			ship.collectScienceMenuIndex = 0;
-			for (const k in justPressed) delete justPressed[k];
-			return;
-		} else if (ship.interacting && ship.scienceMenuOpen) {
-			ship.scienceMenuOpen = false;
-			ship.scienceMenuIndex = 0;
-			for (const k in justPressed) delete justPressed[k];
-			return;
-		} else if (ship.interacting && ship.cargoMenuOpen) {
-			ship.cargoMenuOpen = false;
-			ship.cargoMenuIndex = 0;
-			for (const k in justPressed) delete justPressed[k];
-			return;
-		} else if (ship.interacting && ship.stationSubMenu) {
-			ship.stationSubMenu = null;
-			ship.subMenuIndex = 0;
-			for (const k in justPressed) delete justPressed[k];
-			return;
-		} else if (ship.interacting) {
-			ship.interacting = false;
-			ship.interactStation = null;
-			for (const k in justPressed) delete justPressed[k];
-			return;
-		} else if (justPressed['Escape']) {
-			setMenuOpen(true);
-			for (const k in justPressed) delete justPressed[k];
-			return;
-		}
-	}
-
-	// Pause everything when menu is open
-	if (menuOpen) {
-		for (const k in justPressed) delete justPressed[k];
+	if (handleBackKey() || menuOpen) {
+		clearJustPressed();
 		return;
 	}
-
-	// Death state — listen for respawn
+	if (universe.mode === 'interstellar') {
+		updateInterstellar(dt);
+		return;
+	}
 	if (ship.dead) {
-		for (const k in justPressed) delete justPressed[k];
-		ship.deathTime += dt;
-		advanceGameTime(dt);
-		// Explosion particles (hull death only)
-		if (ship.deathCause === 'VESSEL DESTROYED') {
-			for (let i = explosionParts.length - 1; i >= 0; i--) {
-				const p = explosionParts[i];
-				p.x += p.vx * dt;
-				p.y += p.vy * dt;
-				p.vx *= 0.98;
-				p.vy *= 0.98;
-				p.life -= dt;
-				if (p.life <= 0) explosionParts.splice(i, 1);
-			}
-		}
-		// Life support death — ship keeps drifting
-		if (ship.deathCause === 'LIFE SUPPORT FAILURE') {
-			ship.x += ship.vx * dt;
-			ship.y += ship.vy * dt;
-			ship.angle += ship.angularVel * dt;
-		}
-		if (respawnRequested || (ship.deathTime > 1.5 && keys['KeyR'])) {
-			respawnRequested = false;
-			const spawn = worldMode === 'preset' ? presetSpawn : getSystemSpawn();
-			ship.x = spawn.x;
-			ship.y = spawn.y;
-			ship.vx = 0;
-			ship.vy = 0;
-			ship.angle = spawn.angle;
-			ship.angularVel = 0;
-			ship.hp = ship.maxHp;
-			ship.fuel = effFuelMax;
-			ship.lifeSupport = effO2Max;
-			ship.dead = false;
-			ship.deathTime = 0;
-			ship.deathCause = '';
-			ship.refueling = false;
-			ship.interacting = false;
-			ship.interactStation = null;
-			ship.nearStation = null;
-			ship.science = {};
-			ship.minerals = 0;
-			ship.mineralAccum = 0;
-			ship.autoFlipping = false;
-			ship.cargo = [];
-			ship.gatheringMinerals = false;
-			ship.stationSubMenu = null;
-			ship.subMenuIndex = 0;
-			ship.scienceMenuOpen = false;
-			ship.scienceMenuIndex = 0;
-			ship.cargoMenuOpen = false;
-			ship.cargoMenuIndex = 0;
-			ship.hasStationCore = false;
-			ship.deployConfirm = false;
-			ship.deployMessage = '';
-			ship.deployMessageTime = 0;
-			explosionParts.length = 0;
-		}
+		clearJustPressed();
+		updateDead(dt);
 		return;
 	}
 
-	// Handle interact toggle (F key or Escape to close)
-	if (justPressed['KeyF']) {
-		if (ship.interacting) {
-			ship.interacting = false;
-			ship.interactStation = null;
-			ship.stationSubMenu = null;
-			ship.subMenuIndex = 0;
-			ship.collectScienceMenuOpen = false;
-			ship.collectScienceMenuIndex = 0;
-			ship.scienceMenuOpen = false;
-			ship.scienceMenuIndex = 0;
-			ship.cargoMenuOpen = false;
-			ship.cargoMenuIndex = 0;
-		} else if (ship.nearStation && ship.nearStation.type === 'starship') {
-			// Toggle ramjet attachment
-			if (ship.dockedWithRamjet) {
-				// Detach — leave the ramjet here
-				ship.dockedWithRamjet = false;
-				universe.starshipX = ship.x;
-				universe.starshipY = ship.y;
-				universe.starshipAngle = ship.angle;
-				addObjectToWorld(generateStarship(ship.x, ship.y, ship.angle));
-				ship.deployMessage = 'Ramjet detached';
-				ship.deployMessageTime = 2;
-			} else {
-				// Attach — the ship carries the ramjet, so it is no longer an object in the world
-				ship.dockedWithRamjet = true;
-				removeStarships();
-				ship.deployMessage = 'Ramjet attached';
-				ship.deployMessageTime = 2;
-			}
-		} else if (ship.nearStation) {
-			const maxDock = stationMaxDockSpeed(ship.nearStation);
-			const speed = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
-			if (speed > maxDock) {
-				ship.deployMessage = `Slow down: max ${Math.round(maxDock)} u/s`;
-				ship.deployMessageTime = 2;
-			} else {
-				ship.interacting = true;
-				ship.interactStation = ship.nearStation;
-				ship.menuIndex = 0;
-				ship.deployConfirm = false;
-				// Halt all movement — momentum is dumped on docking
-				ship.vx = 0;
-				ship.vy = 0;
-				ship.angularVel = 0;
-				ship.autoFlipping = false;
-				const st = ship.nearStation;
-				if (st.totalDocks != null) st.totalDocks++;
-				if (st.lastVisitTime != null) st.lastVisitTime = gameTime;
-			}
-		}
-	}
-	// Starship dock — attach/detach ramjet instead of opening a menu
-	// Handled in the F-key dock section above — when nearStation is a starship,
-	// we toggle dockedWithRamjet instead of opening the interact menu.
-	// Station menu navigation while docked
-	if (ship.interacting && ship.interactStation) {
-		if (ship.collectScienceMenuOpen) {
-			// Collect science sub-menu navigation
-			const entries = getStationScienceEntries(ship.interactStation);
-			const itemCount = entries.length + 1; // +1 for "Collect All"
-			if (justPressed['KeyW'] || justPressed['ArrowUp']) {
-				ship.collectScienceMenuIndex = (ship.collectScienceMenuIndex - 1 + itemCount) % itemCount;
-			}
-			if (justPressed['KeyS'] || justPressed['ArrowDown']) {
-				ship.collectScienceMenuIndex = (ship.collectScienceMenuIndex + 1) % itemCount;
-			}
-			if (justPressed['Space']) {
-				if (ship.collectScienceMenuIndex === 0) {
-					collectStationScienceEntry(ship.interactStation, ship, 'all');
-				} else {
-					const entry = entries[ship.collectScienceMenuIndex - 1];
-					if (entry) collectStationScienceEntry(ship.interactStation, ship, entry.key);
-				}
-				ship.interactStation.lastVisitTime = gameTime;
-				if (!getStationScienceEntries(ship.interactStation).length) {
-					ship.collectScienceMenuOpen = false;
-					ship.collectScienceMenuIndex = 0;
-				}
-			}
-		} else if (ship.cargoMenuOpen) {
-			// Cargo sub-menu navigation
-			const cargos = ship.interactStation.availableCargo || [];
-			const itemCount = cargos.length + 1; // +1 for "Pick Up All"
-			if (justPressed['KeyW'] || justPressed['ArrowUp']) {
-				ship.cargoMenuIndex = (ship.cargoMenuIndex - 1 + itemCount) % itemCount;
-			}
-			if (justPressed['KeyS'] || justPressed['ArrowDown']) {
-				ship.cargoMenuIndex = (ship.cargoMenuIndex + 1) % itemCount;
-			}
-			if (justPressed['Space']) {
-				if (shipCargoFree(ship) > 0) {
-					if (ship.cargoMenuIndex === 0) {
-						pickUpCargoItem(ship, ship.interactStation, 'all');
-					} else {
-						pickUpCargoItem(ship, ship.interactStation, ship.cargoMenuIndex - 1);
-					}
-					ship.interactStation.lastVisitTime = gameTime;
-				}
-				// Close sub-menu if no cargo left or hold full
-				if (!ship.interactStation.availableCargo.length || shipCargoFree(ship) <= 0) {
-					ship.cargoMenuOpen = false;
-					ship.cargoMenuIndex = 0;
-				}
-				// Clamp index if items were removed
-				const newCount = (ship.interactStation.availableCargo.length || 0) + 1;
-				if (ship.cargoMenuIndex >= newCount) ship.cargoMenuIndex = newCount - 1;
-			}
-		} else if (ship.scienceMenuOpen) {
-			// Science sub-menu navigation
-			const entries = getScienceEntries(ship, ship.interactStation);
-			const itemCount = entries.length + 1; // +1 for "Give All"
-			if (justPressed['KeyW'] || justPressed['ArrowUp']) {
-				ship.scienceMenuIndex = (ship.scienceMenuIndex - 1 + itemCount) % itemCount;
-			}
-			if (justPressed['KeyS'] || justPressed['ArrowDown']) {
-				ship.scienceMenuIndex = (ship.scienceMenuIndex + 1) % itemCount;
-			}
-			if (justPressed['Space']) {
-				if (ship.scienceMenuIndex === 0) {
-					giveScience(ship, ship.interactStation, 'all');
-				} else {
-					const entry = entries[ship.scienceMenuIndex - 1];
-					if (entry) giveScience(ship, ship.interactStation, entry.key);
-				}
-				ship.interactStation.lastVisitTime = gameTime;
-				// Close sub-menu if no science left
-				if (!getScienceEntries(ship, ship.interactStation).length) {
-					ship.scienceMenuOpen = false;
-					ship.scienceMenuIndex = 0;
-				}
-			}
-		} else if (ship.stationSubMenu) {
-			// Sub-menu navigation within a category
-			const menuItems = getStationMenuItems(ship.interactStation, ship);
-			const cat = menuItems.find(m => m.id === ship.stationSubMenu);
-			if (cat && cat.items) {
-				const subItems = cat.items;
-				const selectableIndices = subItems.reduce((acc, item, i) => {
-					if (item.selectable) acc.push(i);
-					return acc;
-				}, []);
-				if (selectableIndices.length > 0) {
-					let selPos = selectableIndices.indexOf(ship.subMenuIndex);
-					if (selPos === -1) { selPos = 0; ship.subMenuIndex = selectableIndices[0]; }
+	if (justPressed['KeyF']) toggleDock();
+	if (ship.interacting) updateStationMenu();
+	const autoFlipPressed = justPressed['KeyR'];
+	clearJustPressed();
 
-					if (justPressed['KeyW'] || justPressed['ArrowUp']) {
-						selPos = (selPos - 1 + selectableIndices.length) % selectableIndices.length;
-						ship.subMenuIndex = selectableIndices[selPos];
-					}
-					if (justPressed['KeyS'] || justPressed['ArrowDown']) {
-						selPos = (selPos + 1) % selectableIndices.length;
-						ship.subMenuIndex = selectableIndices[selPos];
-					}
-
-					let activateIdx = -1;
-					if (justPressed['Space']) activateIdx = ship.subMenuIndex;
-					const numKey = checkNumberKey();
-					if (numKey > 0 && numKey <= selectableIndices.length) {
-						activateIdx = selectableIndices[numKey - 1];
-					}
-
-					if (activateIdx >= 0) {
-						const item = subItems[activateIdx];
-						if (item && item.selectable) {
-							executeMenuItem(item.id, ship.interactStation, ship);
-							ship.interactStation.lastVisitTime = gameTime;
-						}
-					}
-				}
-			}
-		} else {
-			// Top-level menu navigation
-			const menuItems = getStationMenuItems(ship.interactStation, ship);
-			const selectableIndices = menuItems.reduce((acc, item, i) => {
-				if (item.selectable) acc.push(i);
-				return acc;
-			}, []);
-			if (selectableIndices.length > 0) {
-				let selPos = selectableIndices.indexOf(ship.menuIndex);
-				if (selPos === -1) { selPos = 0; ship.menuIndex = selectableIndices[0]; }
-
-				if (justPressed['KeyW'] || justPressed['ArrowUp']) {
-					selPos = (selPos - 1 + selectableIndices.length) % selectableIndices.length;
-					ship.menuIndex = selectableIndices[selPos];
-				}
-				if (justPressed['KeyS'] || justPressed['ArrowDown']) {
-					selPos = (selPos + 1) % selectableIndices.length;
-					ship.menuIndex = selectableIndices[selPos];
-				}
-
-				// Activate by Space or number key
-				let activateIdx = -1;
-				if (justPressed['Space']) activateIdx = ship.menuIndex;
-				const numKey = checkNumberKey();
-				if (numKey > 0 && numKey <= selectableIndices.length) {
-					activateIdx = selectableIndices[numKey - 1];
-				}
-
-				if (activateIdx >= 0) {
-					const item = menuItems[activateIdx];
-					if (item && item.selectable) {
-						if (item.isCategory) {
-							ship.stationSubMenu = item.id;
-							ship.subMenuIndex = 0;
-						} else {
-							executeMenuItem(item.id, ship.interactStation, ship);
-							ship.interactStation.lastVisitTime = gameTime;
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Tick deploy message timer
 	if (ship.deployMessageTime > 0) {
 		ship.deployMessageTime -= dt;
 		if (ship.deployMessageTime <= 0) {
@@ -574,253 +429,35 @@ export function update(now, canvas, speedEl) {
 		}
 	}
 
-	// Clear justPressed flags
-	for (const k in justPressed) delete justPressed[k];
-
-	// If interacting, skip all movement/input but still update visuals
+	const nearby = objectsNearShip(canvas);
 	if (ship.interacting) {
-		// Verify still in range
-		if (ship.interactStation) {
-			const dx = ship.interactStation.x - ship.x;
-			const dy = ship.interactStation.y - ship.y;
-			const dist = Math.sqrt(dx * dx + dy * dy);
-			if (dist > ship.interactStation.size + INTERACT_RANGE + 20) {
-				ship.interacting = false;
-				ship.interactStation = null;
-			}
-		}
-		// Still refuel/resupply while docked
-		ship.refueling = true;
-		const dockStation = ship.interactStation;
-		ship.refuelStations = dockStation && ship.fuel < effFuelMax ? [dockStation] : [];
-		ship.fuel = Math.min(effFuelMax, ship.fuel + REFUEL_RATE * dt);
-		ship.lifeSupport = effO2Max;
-		if (dockStation) {
-			dockStation.lastVisitTime = gameTime;
-		}
-		// Stations keep collecting while the ship is docked
-		collectResources(dt, canvas, objectsNearShip(canvas).filter(obj => obj.type === 'station'), false);
-		advanceGameTime(dt);
-		// HUD
-		const speed = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
-		speedEl.textContent = speed.toFixed(1);
+		updateDocked(dt, nearby);
 		return;
 	}
 
-	const cos = Math.cos(ship.angle);
-	const sin = Math.sin(ship.angle);
-
-	// Reset thruster flags
-	thrusters.rearFwd = false;
-	thrusters.frontBrk = false;
-	thrusters.rightL = false;
-	thrusters.leftR = false;
-	thrusters.rotateCCW = false;
-	thrusters.rotateCW = false;
-	thrusters.mainDrive = false;
-
-	const hasFuel = godMode || ship.fuel > 0;
-
-	// W = forward
-	if (keys['KeyW'] && hasFuel) {
-		ship.vx += cos * effRCS * dt;
-		ship.vy += sin * effRCS * dt;
-		ship.fuel -= RCS_FUEL_RATE * dt;
-		thrusters.rearFwd = true;
-	}
-	// S = backward
-	if (keys['KeyS'] && hasFuel) {
-		ship.vx -= cos * effRCS * dt;
-		ship.vy -= sin * effRCS * dt;
-		ship.fuel -= RCS_FUEL_RATE * dt;
-		thrusters.frontBrk = true;
-	}
-	// A = strafe left
-	if (keys['KeyA'] && hasFuel) {
-		ship.vx += sin * effRCS * dt;
-		ship.vy -= cos * effRCS * dt;
-		ship.fuel -= RCS_FUEL_RATE * dt;
-		thrusters.rightL = true;
-	}
-	// D = strafe right
-	if (keys['KeyD'] && hasFuel) {
-		ship.vx -= sin * effRCS * dt;
-		ship.vy += cos * effRCS * dt;
-		ship.fuel -= RCS_FUEL_RATE * dt;
-		thrusters.leftR = true;
-	}
-	// Q = rotate CCW
-	if (keys['KeyQ'] && hasFuel) {
-		ship.angularVel -= effTorque * dt;
-		ship.fuel -= ROTATION_FUEL_RATE * dt;
-		thrusters.rotateCCW = true;
-	}
-	// E = rotate CW
-	if (keys['KeyE'] && hasFuel) {
-		ship.angularVel += effTorque * dt;
-		ship.fuel -= ROTATION_FUEL_RATE * dt;
-		thrusters.rotateCW = true;
-	}
-
-	// X = kill rotation only (preserve velocity)
-	if (keys['KeyX'] && hasFuel) {
-		if (Math.abs(ship.angularVel) > 0.001) {
-			const angularReduction = Math.min(
-				effTorque * dt,
-				Math.abs(ship.angularVel),
-			);
-			ship.angularVel -= Math.sign(ship.angularVel) * angularReduction;
-			ship.fuel -= ROTATION_FUEL_RATE * dt;
-			if (ship.angularVel > 0.001) thrusters.rotateCCW = true;
-			else if (ship.angularVel < -0.001) thrusters.rotateCW = true;
-		}
-	}
-
-	// Z = kill rotation and velocity
-	if (keys['KeyZ'] && hasFuel) {
-		const speed = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
-		const killRate = effRCS * dt;
-
-		if (speed > 0) {
-			const reduction = Math.min(killRate, speed);
-			ship.vx -= (ship.vx / speed) * reduction;
-			ship.vy -= (ship.vy / speed) * reduction;
-			ship.fuel -= RCS_FUEL_RATE * dt;
-
-			const localVx = ship.vx * cos + ship.vy * sin;
-			const localVy = -ship.vx * sin + ship.vy * cos;
-
-			if (localVx > 1) thrusters.frontBrk = true;
-			if (localVx < -1) thrusters.rearFwd = true;
-			if (localVy > 1) thrusters.rightL = true;
-			if (localVy < -1) thrusters.leftR = true;
-		}
-
-		if (Math.abs(ship.angularVel) > 0.001) {
-			const angularReduction = Math.min(
-				effTorque * dt,
-				Math.abs(ship.angularVel),
-			);
-			ship.angularVel -= Math.sign(ship.angularVel) * angularReduction;
-			ship.fuel -= ROTATION_FUEL_RATE * dt;
-			if (ship.angularVel > 0.001) thrusters.rotateCCW = true;
-			else if (ship.angularVel < -0.001) thrusters.rotateCW = true;
-		}
-	}
-
-	// SPACE = main drive
-	if (keys['Space'] && hasFuel) {
-		ship.vx += cos * effDrive * dt;
-		ship.vy += sin * effDrive * dt;
-		ship.fuel -= MAIN_DRIVE_FUEL_RATE * dt;
-		thrusters.mainDrive = true;
-	}
-
-	// R = toggle auto-flip (rotate to point opposite of velocity)
-	// Note: justPressed is cleared earlier in update(), so detect edge manually.
-	const hasAutoFlip = ((ship.upgrades && ship.upgrades.autoflip) || 0) > 0;
-	const rDown = !!keys['KeyR'];
-	if (rDown && !ship._rWasDown && hasAutoFlip) {
-		ship.autoFlipping = !ship.autoFlipping;
-		ship.autoFlipTarget = null;
-	}
-	ship._rWasDown = rDown;
-	// Manual rotation cancels auto-flip
-	if (ship.autoFlipping && (keys['KeyQ'] || keys['KeyE'] || keys['KeyX'] || keys['KeyZ'])) {
-		ship.autoFlipping = false;
-	}
-	if (ship.autoFlipping && !hasFuel) ship.autoFlipping = false;
-	if (ship.autoFlipping) {
-		if (Math.hypot(ship.vx, ship.vy) < 1) {
-			ship.autoFlipping = false; // no direction of travel to point away from
-		} else {
-			// Shortest signed turn to the target, worked out afresh every frame so an overshoot is
-			// corrected by turning back rather than by going round again
-			const TAU = Math.PI * 2;
-			const targetAngle = Math.atan2(-ship.vy, -ship.vx);
-			const shortest = (angle) => ((angle + Math.PI) % TAU + TAU) % TAU - Math.PI;
-			const error = shortest(targetAngle - ship.angle);
-			// Gravity bends the path, so turn along with the target instead of trailing behind it
-			const targetSpin = ship.autoFlipTarget == null || dt <= 0
-				? 0
-				: Math.max(-AUTO_FLIP_MAX_SPIN, Math.min(AUTO_FLIP_MAX_SPIN, shortest(targetAngle - ship.autoFlipTarget) / dt));
-			ship.autoFlipTarget = targetAngle;
-			if (Math.abs(error) < 0.03 && Math.abs(ship.angularVel - targetSpin) < 0.2) {
-				ship.angle += error;
-				ship.angularVel = 0;
-				ship.autoFlipping = false;
-			} else {
-				// The spin to have at this distance: the fastest that can still brake in time, easing
-				// off in proportion to the error close to the target. The margin covers frame time.
-				const gain = 6;
-				const braking = effTorque * 0.85;
-				const easeZone = braking / (gain * gain);
-				const distance = Math.abs(error);
-				const spin = distance < easeZone
-					? gain * distance
-					: Math.sqrt(2 * braking * (distance - easeZone / 2));
-				const wanted = targetSpin + Math.sign(error) * Math.min(spin, AUTO_FLIP_MAX_SPIN);
-				const maxChange = effTorque * dt;
-				const change = Math.max(-maxChange, Math.min(maxChange, wanted - ship.angularVel));
-				ship.angularVel += change;
-				// Partial thrust burns proportionally less
-				const throttle = maxChange > 0 ? Math.abs(change) / maxChange : 0;
-				ship.fuel -= ROTATION_FUEL_RATE * throttle * dt;
-				if (throttle > 0.1) {
-					if (change > 0) thrusters.rotateCW = true; else thrusters.rotateCCW = true;
-				}
-			}
-		}
-	}
-
-	ship.fuel = Math.max(0, ship.fuel);
+	fly(dt, autoFlipPressed);
 
 	// God mode — restore fuel, hp, and life support
 	if (godMode) {
-		ship.fuel = effFuelMax;
+		ship.fuel = shipFuelMax(ship);
 		ship.hp = ship.maxHp;
-		ship.lifeSupport = effO2Max;
+		ship.lifeSupport = shipO2Max(ship);
 	}
 
 	// Gravity from nearby planets — range proportional to planet size
-	const maxGravRange = 180 * GRAVITY_RANGE_MULT;
-	const gravMinCX = Math.floor((ship.x - maxGravRange) / CHUNK_SIZE);
-	const gravMaxCX = Math.floor((ship.x + maxGravRange) / CHUNK_SIZE);
-	const gravMinCY = Math.floor((ship.y - maxGravRange) / CHUNK_SIZE);
-	const gravMaxCY = Math.floor((ship.y + maxGravRange) / CHUNK_SIZE);
-	for (let gcx = gravMinCX; gcx <= gravMaxCX; gcx++) {
-		for (let gcy = gravMinCY; gcy <= gravMaxCY; gcy++) {
-			const objs = generateChunk(gcx, gcy);
-			for (const obj of objs) {
-				if (obj.type !== 'planet') continue;
-				const dx = obj.x - ship.x;
-				const dy = obj.y - ship.y;
-				const distSq = dx * dx + dy * dy;
-				const dist = Math.sqrt(distSq);
-				const gravRange = obj.radius * GRAVITY_RANGE_MULT;
-				if (dist < 5 || dist > gravRange) continue;
-				// Gravitational strength scales with planet radius (mass ~ r²)
-				const G = obj.radius * obj.radius * GRAVITY_STRENGTH;
-				const force = G / distSq;
-				ship.vx += (dx / dist) * force * dt;
-				ship.vy += (dy / dist) * force * dt;
-			}
-		}
-	}
+	const gravity = gravityAt(ship.x, ship.y, nearby.filter(obj => obj.type === 'planet'));
+	ship.vx += gravity.ax * dt;
+	ship.vy += gravity.ay * dt;
 
 	// System boundary gravity — pulls ship back toward center beyond the edge
-	if (worldMode !== 'preset') {
-		const sysLayout = getCurrentSystemLayout();
-		if (sysLayout) {
-			const distFromCenter = Math.sqrt(ship.x * ship.x + ship.y * ship.y);
-			if (distFromCenter > sysLayout.radius) {
-				const overshoot = distFromCenter - sysLayout.radius;
-				const strength = SYSTEM_BOUNDARY_GRAVITY * Math.min(1, overshoot / SYSTEM_BOUNDARY_FADE);
-				const pullX = -ship.x / distFromCenter;
-				const pullY = -ship.y / distFromCenter;
-				ship.vx += pullX * strength * dt;
-				ship.vy += pullY * strength * dt;
-			}
+	const sysLayout = getCurrentSystemLayout();
+	if (sysLayout) {
+		const distFromCenter = Math.hypot(ship.x, ship.y);
+		if (distFromCenter > sysLayout.radius) {
+			const overshoot = distFromCenter - sysLayout.radius;
+			const strength = SYSTEM_BOUNDARY_GRAVITY * Math.min(1, overshoot / SYSTEM_BOUNDARY_FADE);
+			ship.vx -= (ship.x / distFromCenter) * strength * dt;
+			ship.vy -= (ship.y / distFromCenter) * strength * dt;
 		}
 	}
 
@@ -828,7 +465,6 @@ export function update(now, canvas, speedEl) {
 	ship.x += ship.vx * dt;
 	ship.y += ship.vy * dt;
 	ship.angle += ship.angularVel * dt;
-
 	advanceGameTime(dt);
 
 	// The ramjet moves with the ship while attached
@@ -838,337 +474,295 @@ export function update(now, canvas, speedEl) {
 		universe.starshipAngle = ship.angle;
 	}
 
-	// Check station proximity, refuel and resupply
+	// Station proximity: docking, remote refuel and resupply
+	const fuelMax = shipFuelMax(ship);
+	let o2Supplied = false;
 	ship.refueling = false;
 	ship.refuelStations = [];
 	ship.nearStation = null;
-	const nearbyStations = [];
-	{
-		let nearestDist = Infinity;
-		for (const obj of objectsNearShip(canvas)) {
-			// Track the starship for docking
-			if (obj.type === 'starship') {
-				const dx = obj.x - ship.x;
-				const dy = obj.y - ship.y;
-				const dist = Math.sqrt(dx * dx + dy * dy);
-				if (dist < (obj.size || 60) + INTERACT_RANGE && dist < nearestDist) {
-					nearestDist = dist;
-					ship.nearStation = obj; // reuse nearStation for dock prompt
-				}
-				continue;
-			}
-			if (obj.type !== 'station') continue;
-			nearbyStations.push(obj);
-			const dx = obj.x - ship.x;
-			const dy = obj.y - ship.y;
-			const dist = Math.sqrt(dx * dx + dy * dy);
-
-			// Remote refuel — only at high-level stations
-			if (dist < obj.size + REFUEL_RANGE && obj.level >= STATION_REMOTE_REFUEL_LV) {
-				ship.refueling = true;
-				if (ship.fuel < effFuelMax) ship.refuelStations.push(obj);
-				ship.fuel = Math.min(effFuelMax, ship.fuel + REFUEL_RATE * dt);
-				obj.lastVisitTime = gameTime;
-			}
-			// Remote O2 — only at high-level stations
-			if (dist < obj.size + REFUEL_RANGE && obj.level >= STATION_REMOTE_O2_LV) {
-				ship.refueling = true;
-				ship.lifeSupport = effO2Max;
-				obj.lastVisitTime = gameTime;
-			}
-			if (dist < obj.size + INTERACT_RANGE && dist < nearestDist) {
-				nearestDist = dist;
-				ship.nearStation = obj;
-			}
+	let nearestDist = Infinity;
+	const stations = [];
+	for (const obj of nearby) {
+		if (obj.type !== 'station' && obj.type !== 'starship') continue;
+		const dist = Math.hypot(obj.x - ship.x, obj.y - ship.y);
+		const size = obj.type === 'station' ? stationDrawSize(obj) : obj.size;
+		if (dist < size + INTERACT_RANGE && dist < nearestDist) {
+			nearestDist = dist;
+			ship.nearStation = obj;
 		}
+		if (obj.type !== 'station') continue;
+		stations.push(obj);
+		if (dist >= size + REFUEL_RANGE) continue;
+		if (obj.level >= STATION_REMOTE_REFUEL_LV) {
+			ship.refueling = true;
+			if (ship.fuel < fuelMax) ship.refuelStations.push(obj);
+			ship.fuel = Math.min(fuelMax, ship.fuel + REFUEL_RATE * dt);
+		}
+		if (obj.level >= STATION_REMOTE_O2_LV) o2Supplied = true;
 	}
-
 	if (ship.dockedWithRamjet) ship.nearStation = ATTACHED_RAMJET;
 
-	// Cargo generation — stations periodically generate cargo for other nearby stations
-	for (const st of nearbyStations) {
-		if (gameTime - (st.lastCargoGenTime || -9999) > CARGO_GEN_INTERVAL) {
-			// Find stations in a wider range for cargo destinations
-			const cargoStations = [];
-			const cMinCX = Math.floor((st.x - CARGO_SEARCH_RANGE) / CHUNK_SIZE);
-			const cMaxCX = Math.floor((st.x + CARGO_SEARCH_RANGE) / CHUNK_SIZE);
-			const cMinCY = Math.floor((st.y - CARGO_SEARCH_RANGE) / CHUNK_SIZE);
-			const cMaxCY = Math.floor((st.y + CARGO_SEARCH_RANGE) / CHUNK_SIZE);
-			for (let ccx = cMinCX; ccx <= cMaxCX; ccx++) {
-				for (let ccy = cMinCY; ccy <= cMaxCY; ccy++) {
-					const objs = generateChunk(ccx, ccy);
-					for (const obj of objs) {
-						if (obj.type === 'station') cargoStations.push(obj);
-					}
-				}
-			}
-			generateStationCargo(st, cargoStations, gameTime);
+	// Cargo generation — stations periodically generate cargo for other stations in a wider range
+	for (const st of stations) {
+		if (gameTime - st.lastCargoGenTime > CARGO_GEN_INTERVAL) {
+			const destinations = objectsNear(st.x, st.y, CARGO_SEARCH_RANGE).filter(obj => obj.type === 'station');
+			generateStationCargo(st, destinations, gameTime);
 		}
 	}
 
-	collectResources(dt, canvas, nearbyStations, true);
+	collectResources(dt, nearby, true);
 
-	// Life support — drains over time, fully restored at stations
-	if (ship.refueling) {
-		ship.lifeSupport = effO2Max;
+	// Life support — drains over time, refilled by stations that supply oxygen
+	if (o2Supplied) {
+		ship.lifeSupport = shipO2Max(ship);
 	} else {
 		const drainMult = ship.fuel <= 0 ? LIFE_SUPPORT_NO_FUEL_MULT : 1;
-		ship.lifeSupport -= LIFE_SUPPORT_DRAIN * drainMult * dt;
-		ship.lifeSupport = Math.max(0, ship.lifeSupport);
+		ship.lifeSupport = Math.max(0, ship.lifeSupport - LIFE_SUPPORT_DRAIN * drainMult * dt);
 	}
 	if (ship.lifeSupport <= 0) {
-		ship.dead = true;
-		ship.deathTime = 0;
-		ship.deathCause = 'LIFE SUPPORT FAILURE';
+		die('LIFE SUPPORT FAILURE');
 		return;
 	}
 
-	// Damage — planets always hurt; debris and asteroids only when moving through them
+	applyDamage(dt, nearby);
+	if (ship.hp <= 0) {
+		die('VESSEL DESTROYED');
+		spawnExplosion();
+	}
+}
+
+/** Thrusters, rotation and auto flip, from the keys held. */
+function fly(dt, autoFlipPressed) {
+	const mass = shipMass(ship, idealRocketMode);
+	const rcs = (RCS_FORCE + getUpgradeBonus(ship, 'rcs')) / mass;
+	const drive = (MAIN_DRIVE_FORCE + getUpgradeBonus(ship, 'engine')) / mass;
+	const torque = RCS_TORQUE / mass;
+	const cos = Math.cos(ship.angle);
+	const sin = Math.sin(ship.angle);
+	const hasFuel = godMode || ship.fuel > 0;
+
+	resetThrusters();
+
+	const rcsBurn = (ax, ay, flag) => {
+		ship.vx += ax * rcs * dt;
+		ship.vy += ay * rcs * dt;
+		ship.fuel -= RCS_FUEL_RATE * dt;
+		thrusters[flag] = true;
+	};
+	const killRotation = () => {
+		if (Math.abs(ship.angularVel) <= 0.001) return;
+		ship.angularVel -= Math.sign(ship.angularVel) * Math.min(torque * dt, Math.abs(ship.angularVel));
+		ship.fuel -= ROTATION_FUEL_RATE * dt;
+		if (ship.angularVel > 0.001) thrusters.rotateCCW = true;
+		else if (ship.angularVel < -0.001) thrusters.rotateCW = true;
+	};
+
+	if (hasFuel) {
+		if (keys['KeyW']) rcsBurn(cos, sin, 'rearFwd');
+		if (keys['KeyS']) rcsBurn(-cos, -sin, 'frontBrk');
+		if (keys['KeyA']) rcsBurn(sin, -cos, 'rightL');
+		if (keys['KeyD']) rcsBurn(-sin, cos, 'leftR');
+		if (keys['KeyQ']) {
+			ship.angularVel -= torque * dt;
+			ship.fuel -= ROTATION_FUEL_RATE * dt;
+			thrusters.rotateCCW = true;
+		}
+		if (keys['KeyE']) {
+			ship.angularVel += torque * dt;
+			ship.fuel -= ROTATION_FUEL_RATE * dt;
+			thrusters.rotateCW = true;
+		}
+		// X = kill rotation only (preserve velocity)
+		if (keys['KeyX']) killRotation();
+		// Z = kill rotation and velocity
+		if (keys['KeyZ']) {
+			const speed = Math.hypot(ship.vx, ship.vy);
+			if (speed > 0) {
+				const reduction = Math.min(rcs * dt, speed);
+				ship.vx -= (ship.vx / speed) * reduction;
+				ship.vy -= (ship.vy / speed) * reduction;
+				ship.fuel -= RCS_FUEL_RATE * dt;
+				const localVx = ship.vx * cos + ship.vy * sin;
+				const localVy = -ship.vx * sin + ship.vy * cos;
+				if (localVx > 1) thrusters.frontBrk = true;
+				if (localVx < -1) thrusters.rearFwd = true;
+				if (localVy > 1) thrusters.rightL = true;
+				if (localVy < -1) thrusters.leftR = true;
+			}
+			killRotation();
+		}
+		// SPACE = main drive
+		if (keys['Space']) {
+			ship.vx += cos * drive * dt;
+			ship.vy += sin * drive * dt;
+			ship.fuel -= MAIN_DRIVE_FUEL_RATE * dt;
+			thrusters.mainDrive = true;
+		}
+	}
+
+	// R = toggle auto-flip (rotate to point opposite of velocity)
+	if (autoFlipPressed && ship.upgrades.autoflip > 0) {
+		ship.autoFlipping = !ship.autoFlipping;
+		ship.autoFlipTarget = null;
+	}
+	// Manual rotation cancels auto-flip
+	if (keys['KeyQ'] || keys['KeyE'] || keys['KeyX'] || keys['KeyZ'] || !hasFuel) ship.autoFlipping = false;
+	if (ship.autoFlipping) autoFlip(dt, torque);
+
+	ship.fuel = Math.max(0, ship.fuel);
+}
+
+/** Turn the ship to face away from its direction of travel. */
+function autoFlip(dt, torque) {
+	if (Math.hypot(ship.vx, ship.vy) < 1) {
+		ship.autoFlipping = false; // no direction of travel to point away from
+		return;
+	}
+	// Shortest signed turn to the target, worked out afresh every frame so an overshoot is
+	// corrected by turning back rather than by going round again
+	const TAU = Math.PI * 2;
+	const targetAngle = Math.atan2(-ship.vy, -ship.vx);
+	const shortest = (angle) => ((angle + Math.PI) % TAU + TAU) % TAU - Math.PI;
+	const error = shortest(targetAngle - ship.angle);
+	// Gravity bends the path, so turn along with the target instead of trailing behind it
+	const targetSpin = ship.autoFlipTarget == null || dt <= 0
+		? 0
+		: Math.max(-AUTO_FLIP_MAX_SPIN, Math.min(AUTO_FLIP_MAX_SPIN, shortest(targetAngle - ship.autoFlipTarget) / dt));
+	ship.autoFlipTarget = targetAngle;
+	if (Math.abs(error) < 0.03 && Math.abs(ship.angularVel - targetSpin) < 0.2) {
+		ship.angle += error;
+		ship.angularVel = 0;
+		ship.autoFlipping = false;
+		return;
+	}
+	// The spin to have at this distance: the fastest that can still brake in time, easing
+	// off in proportion to the error close to the target. The margin covers frame time.
+	const gain = 6;
+	const braking = torque * 0.85;
+	const easeZone = braking / (gain * gain);
+	const distance = Math.abs(error);
+	const spin = distance < easeZone
+		? gain * distance
+		: Math.sqrt(2 * braking * (distance - easeZone / 2));
+	const wanted = targetSpin + Math.sign(error) * Math.min(spin, AUTO_FLIP_MAX_SPIN);
+	const maxChange = torque * dt;
+	const change = Math.max(-maxChange, Math.min(maxChange, wanted - ship.angularVel));
+	ship.angularVel += change;
+	// Partial thrust burns proportionally less
+	const throttle = maxChange > 0 ? Math.abs(change) / maxChange : 0;
+	ship.fuel -= ROTATION_FUEL_RATE * throttle * dt;
+	if (throttle > 0.1) {
+		if (change > 0) thrusters.rotateCW = true; else thrusters.rotateCCW = true;
+	}
+}
+
+/** Planets always hurt; debris and asteroids only when moving through them. */
+function applyDamage(dt, nearby) {
 	ship.insidePlanet = false;
-	ship.insideDebris = false; // taking damage from debris or an asteroid
-	{
-		const impactSpeed = Math.hypot(ship.vx, ship.vy);
-		const debrisDps = impactDps(DEBRIS_IMPACT_DPS, impactSpeed);
-		const asteroidDps = impactDps(ASTEROID_IMPACT_DPS, impactSpeed);
-		const shipRadius = ship.length / 2;
-		const colHalfW = canvas.width / 2 + 200;
-		const colHalfH = canvas.height / 2 + 200;
-		const colMinCX = Math.floor((ship.x - colHalfW) / CHUNK_SIZE);
-		const colMaxCX = Math.floor((ship.x + colHalfW) / CHUNK_SIZE);
-		const colMinCY = Math.floor((ship.y - colHalfH) / CHUNK_SIZE);
-		const colMaxCY = Math.floor((ship.y + colHalfH) / CHUNK_SIZE);
-
-		for (let ccx = colMinCX; ccx <= colMaxCX; ccx++) {
-			for (let ccy = colMinCY; ccy <= colMaxCY; ccy++) {
-				const objs = generateChunk(ccx, ccy);
-				for (const obj of objs) {
-					if (obj.type === 'planet') {
-						const dx = obj.x - ship.x;
-						const dy = obj.y - ship.y;
-						const dist = Math.sqrt(dx * dx + dy * dy);
-						if (dist < obj.radius) {
-							ship.insidePlanet = true;
-							const depth = 1 - dist / obj.radius;
-							const dps = PLANET_DPS_BASE + depth * PLANET_DPS_DEPTH;
-							ship.hp -= dps * dt;
-							// Drag — stronger near center
-							const drag =
-								1 -
-								Math.min(
-									1,
-									(PLANET_DRAG_BASE + depth * PLANET_DRAG_DEPTH) * dt,
-								);
-							ship.vx *= drag;
-							ship.vy *= drag;
-							ship.angularVel *= drag;
-						}
-					} else if (obj.type === 'asteroid' && asteroidDps > 0) {
-						if (Math.hypot(obj.x - ship.x, obj.y - ship.y) < obj.radius + ship.width / 2) {
-							ship.insideDebris = true;
-							ship.hp -= asteroidDps * dt;
-						}
-					} else if (obj.type === 'debris' && debrisDps > 0) {
-						for (const p of obj.pieces) {
-							const pdx = obj.x + p.ox - ship.x;
-							const pdy = obj.y + p.oy - ship.y;
-							const pdist = Math.sqrt(pdx * pdx + pdy * pdy);
-							if (pdist < p.r + shipRadius) {
-								ship.insideDebris = true;
-								ship.hp -= debrisDps * dt;
-							}
-						}
-					}
-				}
+	ship.insideDebris = false;
+	const speed = Math.hypot(ship.vx, ship.vy);
+	const debrisDps = impactDps(DEBRIS_IMPACT_DPS, speed);
+	const asteroidDps = impactDps(ASTEROID_IMPACT_DPS, speed);
+	const shipRadius = ship.length / 2;
+	for (const obj of nearby) {
+		if (obj.type === 'planet') {
+			const dist = Math.hypot(obj.x - ship.x, obj.y - ship.y);
+			if (dist >= obj.radius) continue;
+			ship.insidePlanet = true;
+			const depth = 1 - dist / obj.radius;
+			ship.hp -= (PLANET_DPS_BASE + depth * PLANET_DPS_DEPTH) * dt;
+			// Drag — stronger near center
+			const drag = 1 - Math.min(1, (PLANET_DRAG_BASE + depth * PLANET_DRAG_DEPTH) * dt);
+			ship.vx *= drag;
+			ship.vy *= drag;
+			ship.angularVel *= drag;
+		} else if (obj.type === 'asteroid' && asteroidDps > 0) {
+			if (Math.hypot(obj.x - ship.x, obj.y - ship.y) < obj.radius + ship.width / 2) {
+				ship.insideDebris = true;
+				ship.hp -= asteroidDps * dt;
 			}
-		}
-		ship.hp = Math.max(0, ship.hp);
-		if (ship.hp <= 0) {
-			ship.dead = true;
-			ship.deathTime = 0;
-			ship.deathCause = 'VESSEL DESTROYED';
-			spawnExplosion();
-			return;
-		}
-	}
-
-	// HUD
-	const speed = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
-	speedEl.textContent = speed.toFixed(1);
-}
-
-/** Check if deploying a station at the ship's position is blocked. Returns reason string or null.
- *  Also returns the asteroid the station would be placed on, if any. */
-function checkDeployBlocked(ship, canvas) {
-	const checkRange = Math.max(STATION_CORE_MIN_DIST, 200 * GRAVITY_RANGE_MULT);
-	const minCX = Math.floor((ship.x - checkRange) / CHUNK_SIZE);
-	const maxCX = Math.floor((ship.x + checkRange) / CHUNK_SIZE);
-	const minCY = Math.floor((ship.y - checkRange) / CHUNK_SIZE);
-	const maxCY = Math.floor((ship.y + checkRange) / CHUNK_SIZE);
-
-	let nearestAsteroid = null;
-	let nearestAsteroidDist = Infinity;
-
-	for (let cx = minCX; cx <= maxCX; cx++) {
-		for (let cy = minCY; cy <= maxCY; cy++) {
-			const objs = generateChunk(cx, cy);
-			for (const obj of objs) {
-				const dx = obj.x - ship.x;
-				const dy = obj.y - ship.y;
-				const dist = Math.sqrt(dx * dx + dy * dy);
-
-				if (obj.type === 'planet') {
-					if (dist < obj.radius + STATION_CORE_PLANET_CLEARANCE) {
-						return { blocked: true, reason: 'Too close to a planet!' };
-					}
-				} else if (obj.type === 'asteroid') {
-					const r = obj.radius || 30;
-					if (dist < r && dist < nearestAsteroidDist) {
-						nearestAsteroid = obj;
-						nearestAsteroidDist = dist;
-					}
-				} else if (obj.type === 'station') {
-					if (dist < STATION_CORE_MIN_DIST) {
-						return { blocked: true, reason: `Too close to ${obj.name}! (min ${STATION_CORE_MIN_DIST}px)` };
-					}
+		} else if (obj.type === 'debris' && debrisDps > 0) {
+			for (const p of obj.pieces) {
+				if (Math.hypot(obj.x + p.ox - ship.x, obj.y + p.oy - ship.y) < p.r + shipRadius) {
+					ship.insideDebris = true;
+					ship.hp -= debrisDps * dt;
 				}
 			}
 		}
 	}
-	return { blocked: false, asteroid: nearestAsteroid };
-}
-
-/** Deploy a new Level 1 station at the ship's current position. */
-function deployStationCore(ship, canvas, asteroid) {
-	const seed = Math.floor(ship.x * 73856 + ship.y * 19349 + Date.now());
-	const rng = mulberry32(seed);
-	const newStation = generateStation(rng, ship.x, ship.y, Math.random() * Math.PI * 2);
-	newStation.isDynamic = true;
-
-	// If placed on an asteroid, link them
-	if (asteroid) {
-		newStation.onAsteroid = {
-			x: asteroid.x,
-			y: asteroid.y,
-			radius: asteroid.radius,
-		};
-		newStation.minedMinerals = 0;
-	}
-
-	addObjectToWorld(newStation);
+	ship.hp = Math.max(0, ship.hp);
 }
 
 // ── Interstellar Mode ──────────────────────────────────────
 
-function updateInterstellar(dt, canvas, speedEl) {
-	if (enteringSystem) {
-		for (const k in justPressed) delete justPressed[k];
-		return;
-	}
+/** Put the ship, carrying the ramjet, into interstellar space where it last was there. */
+function launchInterstellar() {
+	ship.dockedWithRamjet = false;
+	universe.starshipPlaced = false; // it leaves this system with the ship
+	switchToInterstellar();
+	stationCollecting.length = 0;
+	ship.x = universe.interstellarX;
+	ship.y = universe.interstellarY;
+	ship.vx = universe.interstellarVx;
+	ship.vy = universe.interstellarVy;
+	ship.angle = universe.interstellarAngle;
+	ship.angularVel = 0;
+}
 
-	// Menu/inventory still work in interstellar
-	if (justPressed['KeyT']) {
-		if (ship.inventoryOpen) { ship.inventoryOpen = false; ship.inventoryIndex = 0; }
-		else if (!menuOpen && !ship.dead) { ship.inventoryOpen = true; ship.inventoryIndex = 0; }
-		for (const k in justPressed) delete justPressed[k];
-		return;
-	}
-	if (ship.inventoryOpen) {
-		// Minimal inventory — just let escape/tab close
-		if (justPressed['Escape'] || justPressed['Tab']) { ship.inventoryOpen = false; ship.inventoryIndex = 0; }
-		for (const k in justPressed) delete justPressed[k];
-		return;
-	}
+/** Arrive in a star's system at a safe spot, with the starship attached and full tanks. */
+function visitStar(star) {
+	// Save interstellar position
+	universe.interstellarX = ship.x;
+	universe.interstellarY = ship.y;
+	universe.interstellarVx = ship.vx;
+	universe.interstellarVy = ship.vy;
+	universe.interstellarAngle = ship.angle;
+	enteringSystem = true;
+	switchToSystem(star.systemSeed || universe.homeSystemSeed, star.isHome ? 'Home' : star.name).then(() => {
+		const spawn = getSystemSpawn();
+		ship.dockedWithRamjet = true;
+		universe.starshipPlaced = true;
+		universe.starshipX = spawn.x;
+		universe.starshipY = spawn.y;
+		universe.starshipAngle = spawn.angle;
+		ship.x = spawn.x;
+		ship.y = spawn.y;
+		ship.vx = 0;
+		ship.vy = 0;
+		ship.angle = spawn.angle;
+		ship.angularVel = 0;
+		ship.fuel = shipFuelMax(ship);
+		ship.lifeSupport = shipO2Max(ship);
+	}).catch((e) => {
+		console.error('Could not enter the system:', e);
+	}).finally(() => {
+		enteringSystem = false;
+	});
+}
 
-	if (justPressed['Escape']) {
-		setMenuOpen(true);
-		for (const k in justPressed) delete justPressed[k];
-		return;
-	}
-	if (menuOpen) { for (const k in justPressed) delete justPressed[k]; return; }
-
-	// Find nearest star for visit prompt
+function updateInterstellar(dt) {
+	// Nearest star in range, for the visit prompt
 	universe.nearStar = null;
-	let nearestStarDist = Infinity;
-	const searchRange = Math.max(canvas.width, canvas.height, INTERSTELLAR_CHUNK_SIZE * 1.5) + INTERSTELLAR_STAR_VISIT_RANGE;
-	const sMinCX = Math.floor((ship.x - searchRange) / INTERSTELLAR_CHUNK_SIZE);
-	const sMaxCX = Math.floor((ship.x + searchRange) / INTERSTELLAR_CHUNK_SIZE);
-	const sMinCY = Math.floor((ship.y - searchRange) / INTERSTELLAR_CHUNK_SIZE);
-	const sMaxCY = Math.floor((ship.y + searchRange) / INTERSTELLAR_CHUNK_SIZE);
-	// Check home star
-	const homeStar = getHomeStar();
-	const hdx = homeStar.x - ship.x;
-	const hdy = homeStar.y - ship.y;
-	const hDist = Math.sqrt(hdx * hdx + hdy * hdy);
-	if (hDist < INTERSTELLAR_STAR_VISIT_RANGE + homeStar.radius && hDist < nearestStarDist) {
-		nearestStarDist = hDist;
-		universe.nearStar = homeStar;
-	}
-	for (let scx = sMinCX; scx <= sMaxCX; scx++) {
-		for (let scy = sMinCY; scy <= sMaxCY; scy++) {
-			const objs = generateInterstellarChunkAt(scx, scy);
-			for (const obj of objs) {
-				if (obj.type !== 'interstellar-star') continue;
-				const dx = obj.x - ship.x;
-				const dy = obj.y - ship.y;
-				const dist = Math.sqrt(dx * dx + dy * dy);
-				if (dist < INTERSTELLAR_STAR_VISIT_RANGE + obj.radius && dist < nearestStarDist) {
-					nearestStarDist = dist;
-					universe.nearStar = obj;
-				}
-			}
+	let nearestDist = Infinity;
+	for (const star of starsNear(ship.x, ship.y, INTERSTELLAR_STAR_VISIT_RANGE + INTERSTELLAR_STAR_MAX_RADIUS)) {
+		const dist = Math.hypot(star.x - ship.x, star.y - ship.y);
+		if (dist < INTERSTELLAR_STAR_VISIT_RANGE + star.radius && dist < nearestDist) {
+			nearestDist = dist;
+			universe.nearStar = star;
 		}
 	}
 
 	// Visit star with [F]
-	const vel = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
-	if (justPressed['KeyF'] && universe.nearStar && vel < INTERSTELLAR_STAR_VISIT_MAX_VEL) {
-		const star = universe.nearStar;
-		// Save interstellar position
-		universe.interstellarX = ship.x;
-		universe.interstellarY = ship.y;
-		universe.interstellarVx = ship.vx;
-		universe.interstellarVy = ship.vy;
-		universe.interstellarAngle = ship.angle;
-		// Switch to the star's system
-		const seed = star.systemSeed || universe.homeSystemSeed;
-		const label = star.isHome ? 'Home' : star.name;
-		enteringSystem = true;
-		switchToSystem(seed, label).then(() => {
-			// Arrive at a safe spawn location with the starship attached
-			const spawn = getSystemSpawn();
-			ship.dockedWithRamjet = true;
-			universe.starshipPlaced = true;
-			universe.starshipX = spawn.x;
-			universe.starshipY = spawn.y;
-			universe.starshipAngle = spawn.angle;
-			ship.x = spawn.x;
-			ship.y = spawn.y;
-			ship.vx = 0;
-			ship.vy = 0;
-			ship.angle = spawn.angle;
-			ship.angularVel = 0;
-			ship.fuel = FUEL_MAX + getUpgradeBonus(ship, 'fuel');
-			ship.lifeSupport = LIFE_SUPPORT_MAX + getUpgradeBonus(ship, 'o2');
-		}).catch((e) => {
-			console.error('Could not enter the system:', e);
-		}).finally(() => {
-			enteringSystem = false;
-		});
-		for (const k in justPressed) delete justPressed[k];
+	const visit = justPressed['KeyF'] && universe.nearStar && Math.hypot(ship.vx, ship.vy) < INTERSTELLAR_STAR_VISIT_MAX_VEL;
+	clearJustPressed();
+	if (visit) {
+		visitStar(universe.nearStar);
 		return;
 	}
 
-	for (const k in justPressed) delete justPressed[k];
-
-	// Physics — rotation + forward thrust only
-	thrusters.rearFwd = false;
-	thrusters.frontBrk = false;
-	thrusters.rightL = false;
-	thrusters.leftR = false;
-	thrusters.rotateCCW = false;
-	thrusters.rotateCW = false;
-	thrusters.mainDrive = false;
-
+	// Rotation and forward thrust only. No Z kill — the ramjet has no brakes in interstellar space,
+	// so the player must turn round and thrust the other way to slow down.
+	resetThrusters();
 	if (keys['KeyQ']) {
 		ship.angularVel -= INTERSTELLAR_ROTATION_SPEED * dt;
 		thrusters.rotateCCW = true;
@@ -1178,180 +772,96 @@ function updateInterstellar(dt, canvas, speedEl) {
 		thrusters.rotateCW = true;
 	}
 	if (keys['Space']) {
-		const cos = Math.cos(ship.angle);
-		const sin = Math.sin(ship.angle);
-		ship.vx += cos * INTERSTELLAR_THRUST * dt;
-		ship.vy += sin * INTERSTELLAR_THRUST * dt;
+		ship.vx += Math.cos(ship.angle) * INTERSTELLAR_THRUST * dt;
+		ship.vy += Math.sin(ship.angle) * INTERSTELLAR_THRUST * dt;
 		thrusters.mainDrive = true;
 	}
-	// No Z kill — ramjet has no brakes in interstellar space.
-	// Player must rotate and thrust in the opposite direction to slow down.
 
-	// Integrate
 	ship.x += ship.vx * dt;
 	ship.y += ship.vy * dt;
 	ship.angle += ship.angularVel * dt;
 	advanceGameTime(dt);
-
-	// HUD
-	speedEl.textContent = vel.toFixed(1);
 }
+
+// ── Resources ──────────────────────────────────────────────
 
 /** Objects in the chunks around the ship: the larger of screen range and gravity range, so stations
  *  are found before their effects become visible (prevents pop-in of gravity and science claiming). */
 function objectsNearShip(canvas) {
 	const z = Math.max(0.15, zoom || 1);
-	const half = Math.max(canvas.width / 2 / z + 200, canvas.height / 2 / z + 200, 180 * GRAVITY_RANGE_MULT + CHUNK_SIZE);
-	const minCX = Math.floor((ship.x - half) / CHUNK_SIZE);
-	const maxCX = Math.floor((ship.x + half) / CHUNK_SIZE);
-	const minCY = Math.floor((ship.y - half) / CHUNK_SIZE);
-	const maxCY = Math.floor((ship.y + half) / CHUNK_SIZE);
-	const objects = [];
-	for (let cx = minCX; cx <= maxCX; cx++) {
-		for (let cy = minCY; cy <= maxCY; cy++) objects.push(...generateChunk(cx, cy));
+	return objectsNear(ship.x, ship.y, Math.max(canvas.width / 2 / z + 200, canvas.height / 2 / z + 200, MAX_GRAVITY_RANGE + CHUNK_SIZE));
+}
+
+/** Add science from a planet to a store of science (a ship's or a station's). */
+function addScience(store, key, planet, systemSeed, amount) {
+	if (!store[key]) {
+		const planetName = planet.name || `UNK-${Math.abs((planet.x * 73 + planet.y * 37) | 0).toString(36).toUpperCase().slice(0, 4)}`;
+		store[key] = { amount: 0, planetName, planetX: planet.x, planetY: planet.y, planetColor: planet.color1, systemSeed };
 	}
-	return objects;
+	store[key].amount += amount;
 }
 
 /** Gather science and minerals for nearby stations and, unless it is docked, for the ship. */
-function collectResources(dt, canvas, nearbyStations, shipGathers) {
-	// Science accumulation — stations in a planet's gravity field collect science;
-	// otherwise the ship collects directly
+function collectResources(dt, nearby, shipGathers) {
+	const stations = nearby.filter(obj => obj.type === 'station');
+	// Stars sit at the same coordinates in every system, so other systems' keys name theirs
+	const systemSeed = universe.currentSystemSeed;
+	const keySuffix = systemSeed === universe.homeSystemSeed ? '' : `@${systemSeed}`;
+	const shipGather = (rate, dist, range) => {
+		if (!shipGathers || dist >= range) return;
+		ship.mineralAccum += rate * (1 - dist / range) * dt;
+		ship.gatheringMinerals = true;
+	};
+
 	ship.gatheringScience = [];
-	stationCollecting.length = 0;
-	{
-		const sciMaxRange = 180 * GRAVITY_RANGE_MULT;
-		const sciMinCX = Math.floor((ship.x - sciMaxRange) / CHUNK_SIZE);
-		const sciMaxCX = Math.floor((ship.x + sciMaxRange) / CHUNK_SIZE);
-		const sciMinCY = Math.floor((ship.y - sciMaxRange) / CHUNK_SIZE);
-		const sciMaxCY = Math.floor((ship.y + sciMaxRange) / CHUNK_SIZE);
-		for (let scx = sciMinCX; scx <= sciMaxCX; scx++) {
-			for (let scy = sciMinCY; scy <= sciMaxCY; scy++) {
-				const objs = generateChunk(scx, scy);
-				for (const obj of objs) {
-					if (obj.type !== 'planet') continue;
-					const gravRange = obj.radius * GRAVITY_RANGE_MULT;
-					// Stars sit at the same coordinates in every system, so other systems' keys name theirs
-					const systemSeed = universe.currentSystemSeed;
-					const pKey = systemSeed === universe.homeSystemSeed ? `${obj.x},${obj.y}` : `${obj.x},${obj.y}@${systemSeed}`;
-					const pName = obj.name || `UNK-${Math.abs((obj.x * 73 + obj.y * 37) | 0).toString(36).toUpperCase().slice(0, 4)}`;
-
-					// Check if any station is within this planet's gravity field
-					let claimingStation = null;
-					for (const st of nearbyStations) {
-						const sdx = st.x - obj.x;
-						const sdy = st.y - obj.y;
-						const sDist = Math.sqrt(sdx * sdx + sdy * sdy);
-						if (sDist < gravRange) {
-							claimingStation = st;
-							break;
-						}
-					}
-
-					if (claimingStation) {
-						// Station accumulates science from this planet
-						if (!claimingStation.science) claimingStation.science = {};
-						if (!claimingStation.science[pKey]) {
-							claimingStation.science[pKey] = { amount: 0, planetName: pName, planetX: obj.x, planetY: obj.y, planetColor: obj.color1, systemSeed };
-						}
-						const sdx = claimingStation.x - obj.x;
-						const sdy = claimingStation.y - obj.y;
-						const sDist = Math.sqrt(sdx * sdx + sdy * sdy);
-						const proximity = 1 - sDist / gravRange;
-						claimingStation.science[pKey].amount += SCIENCE_COLLECT_RATE * proximity * dt;
-						stationCollecting.push({ station: claimingStation, body: obj, color: readable(obj.color1) });
-					} else if (shipGathers) {
-						// Ship collects directly if in range
-						const dx = obj.x - ship.x;
-						const dy = obj.y - ship.y;
-						const dist = Math.sqrt(dx * dx + dy * dy);
-						if (dist < gravRange && dist > 5) {
-							const proximity = 1 - dist / gravRange;
-							if (!ship.science[pKey]) {
-								ship.science[pKey] = { amount: 0, planetName: pName, planetX: obj.x, planetY: obj.y, planetColor: obj.color1, systemSeed };
-							}
-							ship.science[pKey].amount += SCIENCE_COLLECT_RATE * proximity * dt;
-							ship.gatheringScience.push(pKey);
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Mineral collection — ship collects from asteroids/debris, or stations claim asteroids
 	ship.gatheringMinerals = false;
-	{
-		const minHalfW = canvas.width / 2 + 200;
-		const minHalfH = canvas.height / 2 + 200;
-		const minMinCX = Math.floor((ship.x - minHalfW) / CHUNK_SIZE);
-		const minMaxCX = Math.floor((ship.x + minHalfW) / CHUNK_SIZE);
-		const minMinCY = Math.floor((ship.y - minHalfH) / CHUNK_SIZE);
-		const minMaxCY = Math.floor((ship.y + minHalfH) / CHUNK_SIZE);
-		for (let mcx = minMinCX; mcx <= minMaxCX; mcx++) {
-			for (let mcy = minMinCY; mcy <= minMaxCY; mcy++) {
-				const objs = generateChunk(mcx, mcy);
-				for (const obj of objs) {
-					if (obj.type === 'asteroid') {
-						// Check if any nearby station claims this asteroid
-						let claimingStation = null;
-						for (const st of nearbyStations) {
-							if (st.onAsteroid &&
-								Math.abs(st.onAsteroid.x - obj.x) < 1 &&
-								Math.abs(st.onAsteroid.y - obj.y) < 1) {
-								claimingStation = st;
-								break;
-							}
-						}
+	stationCollecting.length = 0;
 
-						if (claimingStation) {
-							// Station mines the asteroid — minerals go toward level reqs first
-							const rate = MINERAL_COLLECT_RATE * dt;
-							const reqs = levelReqs(claimingStation.level);
-							if (reqs && claimingStation.storedMinerals < reqs[1]) {
-								claimingStation.storedMinerals += rate;
-								stationCollecting.push({ station: claimingStation, body: obj, color: MINERAL_COLOR });
-								tryLevelUp(claimingStation);
-							} else {
-								// Overflow into minedMinerals for player pickup
-								const cap = STATION_MINERAL_CAP_BASE + (claimingStation.level || 1) * STATION_MINERAL_CAP_PER_LV;
-								if ((claimingStation.minedMinerals || 0) < cap) {
-									claimingStation.minedMinerals = Math.min(cap, (claimingStation.minedMinerals || 0) + rate);
-									stationCollecting.push({ station: claimingStation, body: obj, color: MINERAL_COLOR });
-								}
-							}
-						} else if (shipGathers) {
-							// Ship collects directly
-							const dx = obj.x - ship.x;
-							const dy = obj.y - ship.y;
-							const dist = Math.sqrt(dx * dx + dy * dy);
-							const collectRange = obj.radius + MINERAL_COLLECT_RANGE;
-							if (dist < collectRange) {
-								const proximity = 1 - dist / collectRange;
-								ship.mineralAccum = (ship.mineralAccum || 0) + MINERAL_COLLECT_RATE * proximity * dt;
-								ship.gatheringMinerals = true;
-							}
-						}
-					} else if (obj.type === 'debris' && shipGathers) {
-						const dx = obj.x - ship.x;
-						const dy = obj.y - ship.y;
-						const dist = Math.sqrt(dx * dx + dy * dy);
-						if (dist < MINERAL_DEBRIS_RANGE) {
-							const proximity = 1 - dist / MINERAL_DEBRIS_RANGE;
-							ship.mineralAccum = (ship.mineralAccum || 0) + MINERAL_DEBRIS_RATE * proximity * dt;
-							ship.gatheringMinerals = true;
-						}
-					}
-				}
+	for (const obj of nearby) {
+		const shipDist = Math.hypot(obj.x - ship.x, obj.y - ship.y);
+		if (obj.type === 'planet') {
+			// A station in the planet's gravity field gathers its science; otherwise the ship can
+			const range = obj.radius * GRAVITY_RANGE_MULT;
+			const key = `${obj.x},${obj.y}${keySuffix}`;
+			const station = stations.find(st => Math.hypot(st.x - obj.x, st.y - obj.y) < range);
+			if (station) {
+				const proximity = 1 - Math.hypot(station.x - obj.x, station.y - obj.y) / range;
+				addScience(station.science, key, obj, systemSeed, SCIENCE_COLLECT_RATE * proximity * dt);
+				stationCollecting.push({ station, body: obj, color: readable(obj.color1) });
+			} else if (shipGathers && shipDist < range && shipDist > 5) {
+				addScience(ship.science, key, obj, systemSeed, SCIENCE_COLLECT_RATE * (1 - shipDist / range) * dt);
+				ship.gatheringScience.push(key);
 			}
+		} else if (obj.type === 'asteroid') {
+			const station = stations.find(st => st.onAsteroid
+				&& Math.abs(st.onAsteroid.x - obj.x) < 1 && Math.abs(st.onAsteroid.y - obj.y) < 1);
+			if (station) mineAsteroid(station, obj, dt);
+			else shipGather(MINERAL_COLLECT_RATE, shipDist, obj.radius + MINERAL_COLLECT_RANGE);
+		} else if (obj.type === 'debris') {
+			shipGather(MINERAL_DEBRIS_RATE, shipDist, MINERAL_DEBRIS_RANGE);
 		}
 	}
-	// Commit whole accumulated mineral units to inventory, capped by hold space
-	if (ship.mineralAccum && ship.mineralAccum >= 1) {
+
+	// Commit whole accumulated mineral units to inventory, capped by hold space.
+	// What doesn't fit is lost. Keeping it would fill any space that frees up later.
+	if (ship.mineralAccum >= 1) {
 		const whole = Math.floor(ship.mineralAccum);
-		const added = Math.min(whole, shipCargoFree(ship));
-		ship.minerals += added;
-		// What doesn't fit is lost. Keeping it would fill any space that frees up later.
+		ship.minerals += Math.min(whole, shipCargoFree(ship));
 		ship.mineralAccum -= whole;
 	}
+}
+
+/** A station on an asteroid mines it: toward its next level first, then a surplus the player can collect. */
+function mineAsteroid(station, asteroid, dt) {
+	const amount = MINERAL_COLLECT_RATE * dt;
+	const reqs = levelReqs(station.level);
+	if (reqs && station.storedMinerals < reqs[1]) {
+		station.storedMinerals += amount;
+		tryLevelUp(station);
+	} else {
+		const cap = stationMineralCap(station);
+		if ((station.minedMinerals || 0) >= cap) return;
+		station.minedMinerals = Math.min(cap, (station.minedMinerals || 0) + amount);
+	}
+	stationCollecting.push({ station, body: asteroid, color: MINERAL_COLOR });
 }

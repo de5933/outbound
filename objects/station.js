@@ -10,21 +10,18 @@ import {
 	STARSHIP_COMPONENT_MIN_LEVEL, STARSHIP_COMPONENT_TYPES,
 	STARSHIP_COMPONENT_COST_RESEARCH, STARSHIP_COMPONENT_COST_MIN,
 	RESEARCH_DIST_SCALE, RESEARCH_INTERSTELLAR_DIST,
-	SHIP_DRY_MASS, FUEL_MASS, CARGO_MASS, RAMJET_MASS,
+	SHIP_DRY_MASS, FUEL_MASS, CARGO_MASS, RAMJET_MASS, SHIP_MAX_HP,
 } from '../constants.js';
 import { universe } from '../state.js';
 import { drawUpright } from '../camera.js';
 import { drawAtom, drawGem, MINERAL_COLOR, RESEARCH_COLOR } from '../icons.js';
 
-let STATION_PREFIXES = [];
-fetch('station-prefixes.json').then(r => r.json()).then(data => { STATION_PREFIXES = data; });
+// Loaded before any station is generated, so every station gets a real name
+const STATION_PREFIXES = await fetch('station-prefixes.json')
+	.then(r => r.json())
+	.catch(() => ['Outpost']);
 
-const SUFFIX_TIERS = {
-	low:  ['Outpost', 'Beacon', 'Relay', 'Array', 'Platform'],   // Lv 1-2
-	mid:  ['Depot', 'Port', 'Dock', 'Terminal', 'Post'],          // Lv 3-4
-	high: ['Hub', 'Stronghold', 'Haven', 'Anchorage', 'Spire'],   // Lv 5+
-};
-const STATION_SUFFIXES = SUFFIX_TIERS.low;
+const STATION_SUFFIXES = ['Outpost', 'Beacon', 'Relay', 'Array', 'Platform'];
 
 // Greek letters used as designators to guarantee uniqueness
 const DESIGNATORS = [
@@ -59,23 +56,6 @@ export function tryLevelUp(station) {
 	return false;
 }
 
-/** Update the display name based on current level, preserving the designator. */
-function updateStationName(station) {
-	let tier;
-	if (station.level >= 5) tier = SUFFIX_TIERS.high;
-	else if (station.level >= 3) tier = SUFFIX_TIERS.mid;
-	else tier = SUFFIX_TIERS.low;
-	const hash = simpleHash(station.basePrefix);
-	const suffix = tier[hash % tier.length];
-	// Extract designator from the current name (last word)
-	const parts = station.name.split(' ');
-	const designator = parts.length >= 3 ? parts[parts.length - 1] : '';
-	station.name = designator
-		? `${station.basePrefix} ${suffix} ${designator}`
-		: `${station.basePrefix} ${suffix}`;
-	registerStationName(station);
-}
-
 // ── Station name registry ──────────────────────────────────
 // Maps station IDs to their current display name. Updated whenever a station
 // is generated, renamed, or leveled up. Used to resolve cargo destination names.
@@ -83,8 +63,7 @@ const stationNameRegistry = {};
 
 /** Register or update a station's name in the registry. */
 export function registerStationName(station) {
-	const sid = station.id || stationId(station.x, station.y);
-	stationNameRegistry[sid] = station.name;
+	stationNameRegistry[station.id] = station.name;
 }
 
 /** Look up a station's current name by ID. Falls back to the provided default. */
@@ -92,8 +71,8 @@ export function lookupStationName(id, fallback) {
 	return stationNameRegistry[id] || fallback || id;
 }
 
-/** Generate a unique station ID from its position. */
-function stationId(x, y) {
+/** The id of a station at this position: unique, as stations are kept apart. */
+export function stationId(x, y) {
 	return `st_${Math.round(x)}_${Math.round(y)}`;
 }
 
@@ -113,8 +92,7 @@ export function stationPopulation(station) {
 
 /** Maximum approach speed allowed to dock at this station. Scales as level^2.5. */
 export function stationMaxDockSpeed(station) {
-	const level = station.level || 1;
-	return Math.pow(level, 2.5);
+	return Math.pow(station.level, 2.5);
 }
 
 // ── Cargo ──────────────────────────────────────────────────
@@ -136,25 +114,46 @@ export function shipMass(ship, idealRocket) {
 
 /** Effective fuel max including upgrades. */
 export function shipFuelMax(ship) {
-	return FUEL_MAX + upgradeTotalEffect(SHIP_UPGRADES.find(u => u.id === 'fuel'), (ship.upgrades && ship.upgrades.fuel) || 0);
+	return FUEL_MAX + getUpgradeBonus(ship, 'fuel');
 }
 
 /** Effective O2 max including upgrades. */
 export function shipO2Max(ship) {
-	return LIFE_SUPPORT_MAX + upgradeTotalEffect(SHIP_UPGRADES.find(u => u.id === 'o2'), (ship.upgrades && ship.upgrades.o2) || 0);
+	return LIFE_SUPPORT_MAX + getUpgradeBonus(ship, 'o2');
+}
+
+/** Effective hull strength including upgrades. */
+export function shipMaxHp(ship) {
+	return SHIP_MAX_HP + getUpgradeBonus(ship, 'hull');
 }
 
 /** Effective cargo capacity including upgrades. */
 export function shipCargoCapacity(ship) {
-	return Math.floor(CARGO_CAPACITY + upgradeTotalEffect(
-		SHIP_UPGRADES.find(u => u.id === 'cargo'),
-		(ship.upgrades && ship.upgrades.cargo) || 0
-	));
+	return Math.floor(CARGO_CAPACITY + getUpgradeBonus(ship, 'cargo'));
 }
 
 /** Remaining cargo capacity. */
 export function shipCargoFree(ship) {
 	return Math.max(0, shipCargoCapacity(ship) - shipCargoUsed(ship));
+}
+
+/**
+ * Rows of the inventory's hold section, in order: what the ship carries, then what can be done with
+ * the ramjet. Each has a type, and a label and amount to show.
+ */
+export function getHoldItems(ship) {
+	const items = [];
+	if (ship.minerals > 0) items.push({ type: 'minerals', label: 'Minerals', amount: ship.minerals });
+	ship.cargo.forEach((c, index) => items.push({ type: 'cargo', index, label: `Cargo \u2192 ${lookupStationName(c.destId, c.destName)}`, amount: c.amount }));
+	if (ship.hasStationCore) items.push({ type: 'core', label: 'Station Core', amount: 1 });
+	const comps = STARSHIP_COMPONENT_TYPES.filter(c => ship.starshipComponents[c]);
+	for (const c of comps) items.push({ type: 'component', label: `Ramjet: ${c}`, amount: 1 });
+	if (comps.length === STARSHIP_COMPONENT_TYPES.length) items.push({ type: 'assemble', label: 'Assemble Starship', amount: 0 });
+	if (ship.dockedWithRamjet) {
+		items.push({ type: 'launch-interstellar', label: 'Enter Interstellar Space', amount: 0 });
+		items.push({ type: 'salvage-ramjet', label: 'Salvage Ramjet', amount: 0 });
+	}
+	return items;
 }
 
 /** Generate cargo for a station based on nearby stations. Called from update.js. */
@@ -166,9 +165,8 @@ export function generateStationCargo(station, nearbyStations, gameTime) {
 	const maxDests = CARGO_MAX_DESTS_BASE + (level - 1) * CARGO_MAX_DESTS_PER_LV;
 
 	// Filter out self, sort by distance for variety
-	const sid = station.id || stationId(station.x, station.y);
 	const candidates = nearbyStations
-		.filter(s => (s.id || stationId(s.x, s.y)) !== sid)
+		.filter(s => s.id !== station.id)
 		.sort((a, b) => {
 			const da = (a.x - station.x) ** 2 + (a.y - station.y) ** 2;
 			const db = (b.x - station.x) ** 2 + (b.y - station.y) ** 2;
@@ -182,11 +180,10 @@ export function generateStationCargo(station, nearbyStations, gameTime) {
 
 	for (const dest of dests) {
 		// Skip if cargo for this destination already exists
-		const did = dest.id || stationId(dest.x, dest.y);
-		if (station.availableCargo.some(c => c.destId === did)) continue;
+		if (station.availableCargo.some(c => c.destId === dest.id)) continue;
 		const amount = CARGO_BASE_PER_DEST + level * CARGO_LEVEL_MULT;
 		station.availableCargo.push({
-			destId: did,
+			destId: dest.id,
 			destName: dest.name,
 			destX: dest.x,
 			destY: dest.y,
@@ -197,22 +194,20 @@ export function generateStationCargo(station, nearbyStations, gameTime) {
 
 /** How much cargo on the ship is destined for this station. */
 function deliverableAmount(ship, station) {
-	const sid = station.id || stationId(station.x, station.y);
 	let total = 0;
 	for (const c of ship.cargo) {
-		if (c.destId === sid) total += c.amount;
+		if (c.destId === station.id) total += c.amount;
 	}
 	return total;
 }
 
 /** Deliver all cargo destined for this station. Returns { research, minerals } awarded. */
-export function deliverCargo(ship, station) {
-	const sid = station.id || stationId(station.x, station.y);
+function deliverCargo(ship, station) {
 	let totalRes = 0;
 	let totalMin = 0;
 	const remaining = [];
 	for (const c of ship.cargo) {
-		if (c.destId === sid) {
+		if (c.destId === station.id) {
 			// Distance is from origin station to destination
 			const dist = Math.sqrt((c.originX - station.x) ** 2 + (c.originY - station.y) ** 2);
 			const distMult = 1 + dist / CARGO_DELIVERY_DIST_SCALE;
@@ -231,82 +226,47 @@ export function deliverCargo(ship, station) {
 	return { research: totalRes, minerals: totalMin };
 }
 
-/** Pick up a single cargo item by index, or all if index is 'all'. Returns amount picked up. */
-export function pickUpCargoItem(ship, station, index) {
-	if (!station.availableCargo || !station.availableCargo.length) return 0;
-	const free = shipCargoFree(ship);
-	if (free <= 0) return 0;
-
-	if (index === 'all') {
-		return pickUpCargo(ship, station);
-	}
-
-	if (index < 0 || index >= station.availableCargo.length) return 0;
-	const c = station.availableCargo[index];
-	const take = Math.min(c.amount, free);
-	ship.cargo.push({
-		destId: c.destId,
-		destName: c.destName,
-		destX: c.destX,
-		destY: c.destY,
-		originId: station.id || stationId(station.x, station.y),
-		originName: station.name,
-		originX: station.x,
-		originY: station.y,
-		amount: take,
-	});
-	if (take >= c.amount) {
-		station.availableCargo.splice(index, 1);
-	} else {
-		c.amount -= take;
-	}
-	return take;
-}
-
-/** Pick up all cargo from a station into the ship, up to capacity. Returns amount picked up. */
-export function pickUpCargo(ship, station) {
-	if (!station.availableCargo) return 0;
+/** Pick up one of a station's cargo offers by index, or all of them, up to the free hold space. Returns the amount picked up. */
+export function pickUpCargo(ship, station, index = 'all') {
+	const offers = station.availableCargo || [];
 	let free = shipCargoFree(ship);
 	let picked = 0;
-	const remaining = [];
-	for (const c of station.availableCargo) {
-		if (free <= 0) { remaining.push(c); continue; }
+	for (const c of index === 'all' ? offers : [offers[index]]) {
+		if (!c || free <= 0) continue;
 		const take = Math.min(c.amount, free);
 		ship.cargo.push({
 			destId: c.destId,
 			destName: c.destName,
 			destX: c.destX,
 			destY: c.destY,
-			originId: station.id || stationId(station.x, station.y),
+			originId: station.id,
 			originName: station.name,
 			originX: station.x,
 			originY: station.y,
 			amount: take,
 		});
+		c.amount -= take;
 		free -= take;
 		picked += take;
-		if (take < c.amount) {
-			remaining.push({ ...c, amount: c.amount - take });
-		}
 	}
-	station.availableCargo = remaining;
+	station.availableCargo = offers.filter(c => c.amount > 0);
 	return picked;
 }
 
 // ── Ship Upgrades ──────────────────────────────────────────
 
 /** Cost of the next install of an upgrade, given current install count. */
-export function upgradeCost(upgDef, currentCount) {
+function upgradeCost(upgDef, currentCount) {
 	return Math.ceil(upgDef.baseCost * Math.pow(upgDef.costMult, currentCount));
 }
 
 /** Effect gained from the nth install (0-indexed). */
-export function upgradeEffect(upgDef, installIndex) {
+function upgradeEffect(upgDef, installIndex) {
 	return upgDef.baseEffect * Math.pow(upgDef.effectDecay, installIndex);
 }
 
 /** Total effect from all installs of an upgrade. */
-export function upgradeTotalEffect(upgDef, count) {
+function upgradeTotalEffect(upgDef, count) {
 	let total = 0;
 	for (let i = 0; i < count; i++) total += upgradeEffect(upgDef, i);
 	return total;
@@ -321,14 +281,11 @@ function upgradeMaxInstalls(upgDef, stationLevel) {
 /** Build upgrade sub-items for the station menu. */
 function getUpgradeItems(station, ship) {
 	const level = station.level || 1;
-	if (!ship.upgrades) ship.upgrades = { hull: 0, cargo: 0, fuel: 0, o2: 0, engine: 0, rcs: 0 };
 	return SHIP_UPGRADES.map(u => {
 		const count = ship.upgrades[u.id] || 0;
 		const max = upgradeMaxInstalls(u, level);
 		const cost = upgradeCost(u, count);
 		const canAfford = (station.storedMinerals || 0) >= cost;
-		const canInstall = count < max && canAfford;
-		const nextEffect = upgradeEffect(u, count);
 
 		let status;
 		if (level < u.minLevel) {
@@ -347,7 +304,6 @@ function getUpgradeItems(station, ship) {
 			costs: { minerals: cost },
 			showCosts: level >= u.minLevel && count < max,
 			selectable: level >= u.minLevel && count < max && canAfford,
-			upgDef: u,
 		};
 	});
 }
@@ -356,14 +312,13 @@ function getUpgradeItems(station, ship) {
 export function getUpgradeBonus(ship, upgradeId) {
 	const u = SHIP_UPGRADES.find(u => u.id === upgradeId);
 	if (!u) return 0;
-	return upgradeTotalEffect(u, (ship.upgrades && ship.upgrades[upgradeId]) || 0);
+	return upgradeTotalEffect(u, ship.upgrades[upgradeId] || 0);
 }
 
 /** Install an upgrade on the ship. Returns true if successful. */
-export function installUpgrade(upgradeId, station, ship) {
+function installUpgrade(upgradeId, station, ship) {
 	const u = SHIP_UPGRADES.find(u => u.id === upgradeId);
 	if (!u) return false;
-	if (!ship.upgrades) ship.upgrades = { hull: 0, cargo: 0, fuel: 0, o2: 0, engine: 0, rcs: 0 };
 	const count = ship.upgrades[u.id] || 0;
 	const max = upgradeMaxInstalls(u, station.level || 1);
 	const cost = upgradeCost(u, count);
@@ -422,10 +377,8 @@ export function getStationMenuItems(station, ship) {
 		},
 	];
 	// Starship component production — all 4 parts available, but once one is bought the station is spent
-	if (!station.componentSold) station.componentSold = false;
-	const comps = ship.starshipComponents || {};
 	const compItems = STARSHIP_COMPONENT_TYPES.map(compType => {
-		const carried = comps[compType];
+		const carried = ship.starshipComponents[compType];
 		const costMet = station.storedResearch >= STARSHIP_COMPONENT_COST_RESEARCH && station.storedMinerals >= STARSHIP_COMPONENT_COST_MIN;
 		let status, selectable;
 		if (level < STARSHIP_COMPONENT_MIN_LEVEL) {
@@ -464,14 +417,6 @@ export function getStationMenuItems(station, ship) {
 	return items;
 }
 
-/** Rename a station and update any cargo referencing it. */
-export function renameStation(station, newName, allStations) {
-	const oldName = station.name;
-	station.name = newName;
-	// Update cargo that references this station by name (display only — matching uses IDs)
-	// No functional changes needed since matching is ID-based
-}
-
 /** Check if a station has accumulated any science from nearby planets. */
 function hasStationScience(station) {
 	if (!station.science) return false;
@@ -503,37 +448,17 @@ export function getStationScienceEntries(station) {
 	return entries;
 }
 
-/** Collect a single science entry (or all) from a station to the ship. */
-export function collectStationScienceEntry(station, ship, key) {
-	if (!station.science) return 0;
-	if (key === 'all') return collectStationScience(station, ship);
-	const entry = station.science[key];
-	if (!entry || entry.amount < 1) return 0;
-	const take = Math.floor(entry.amount);
-	if (!ship.science[key]) {
-		ship.science[key] = { amount: 0, planetName: entry.planetName, planetX: entry.planetX, planetY: entry.planetY, planetColor: entry.planetColor, systemSeed: entry.systemSeed };
-	}
-	ship.science[key].amount += take;
-	entry.amount -= take;
-	return take;
-}
-
-/** Transfer all science from a station to the ship. */
-export function collectStationScience(station, ship) {
-	if (!station.science) return 0;
+/** Move the whole units of one science entry, or of all of them, from a station to the ship. Returns the amount moved. */
+export function collectStationScience(station, ship, key = 'all') {
 	let collected = 0;
-	for (const key in station.science) {
-		const entry = station.science[key];
-		if (entry.amount > 0) {
-			const take = Math.floor(entry.amount);
-			if (take <= 0) continue;
-			if (!ship.science[key]) {
-				ship.science[key] = { amount: 0, planetName: entry.planetName, planetX: entry.planetX, planetY: entry.planetY, planetColor: entry.planetColor, systemSeed: entry.systemSeed };
-			}
-			ship.science[key].amount += take;
-			collected += take;
-			entry.amount -= take;
-		}
+	for (const k of key === 'all' ? Object.keys(station.science) : [key]) {
+		const entry = station.science[k];
+		const take = entry ? Math.floor(entry.amount) : 0;
+		if (take <= 0) continue;
+		if (!ship.science[k]) ship.science[k] = { ...entry, amount: 0 };
+		ship.science[k].amount += take;
+		entry.amount -= take;
+		collected += take;
 	}
 	return collected;
 }
@@ -572,6 +497,11 @@ function scienceSummary(ship, station) {
 	return `${Math.floor(total)}`;
 }
 
+/** How many minerals an asteroid station mines beyond its level progress before it stops. */
+export function stationMineralCap(station) {
+	return STATION_MINERAL_CAP_BASE + station.level * STATION_MINERAL_CAP_PER_LV;
+}
+
 /** Check if an asteroid station has mined minerals available for pickup. */
 function hasMinedMinerals(station) {
 	return station.onAsteroid && (station.minedMinerals || 0) >= 1;
@@ -580,8 +510,7 @@ function hasMinedMinerals(station) {
 /** Summary of mined minerals available at an asteroid station. */
 function minedMineralsSummary(station) {
 	if (!hasMinedMinerals(station)) return 'None';
-	const cap = STATION_MINERAL_CAP_BASE + (station.level || 1) * STATION_MINERAL_CAP_PER_LV;
-	return `${Math.floor(station.minedMinerals)}/${cap}`;
+	return `${Math.floor(station.minedMinerals)}/${stationMineralCap(station)}`;
 }
 
 /** Short summary of the minerals in a station's level progress. */
@@ -595,7 +524,7 @@ function storedMineralsSummary(station, ship) {
  * Move as many whole minerals as fit from a station to the ship: from its mined surplus ('minedMinerals')
  * or from its level progress ('storedMinerals'). Returns the amount moved.
  */
-export function collectStationMinerals(station, ship, source) {
+function collectStationMinerals(station, ship, source) {
 	const take = Math.floor(Math.min(station[source] || 0, shipCargoFree(ship)));
 	if (take <= 0) return 0;
 	ship.minerals += take;
@@ -660,7 +589,7 @@ export function giveScience(ship, station, key) {
 }
 
 /** Give all minerals from ship to station. */
-export function giveMinerals(ship, station) {
+function giveMinerals(ship, station) {
 	const amount = Math.floor(ship.minerals);
 	if (amount <= 0) return 0;
 	ship.minerals -= amount;
@@ -718,8 +647,7 @@ export function executeMenuItem(itemId, station, ship) {
 		default:
 			// Handle build-component-{Type} items
 			if (itemId.startsWith('build-component-')) {
-				const compType = itemId.slice(16);
-				if (!ship.starshipComponents) ship.starshipComponents = { Structure: false, Collector: false, Engine: false, Shielding: false };
+				const compType = itemId.slice('build-component-'.length);
 				if (!ship.starshipComponents[compType]
 					&& !station.componentSold
 					&& station.storedResearch >= STARSHIP_COMPONENT_COST_RESEARCH
@@ -734,8 +662,7 @@ export function executeMenuItem(itemId, station, ship) {
 			}
 			// Handle upgrade-* items
 			if (itemId.startsWith('upgrade-')) {
-				const upgradeId = itemId.slice(8);
-				return installUpgrade(upgradeId, station, ship);
+				return installUpgrade(itemId.slice('upgrade-'.length), station, ship);
 			}
 			return false;
 	}
@@ -984,20 +911,17 @@ export function renderStation(ctx, sx, sy, obj, gameTime) {
 
 		ctx.textAlign = 'start';
 	});
-	obj.size = effectiveSize;
 }
 
 // ── Generation ─────────────────────────────────────────────
 
 export function generateStation(rng, wx, wy, angle) {
 	const baseSize = 20 + rng() * 30;
-	const baseArms = 2 + Math.floor(rng() * 3);
+	rng(); // formerly the arm count, which nothing uses; still taken so existing seeds keep their worlds
 
 	// Position-based hash for deterministic unique naming
 	const posHash = simpleHash(`${Math.round(wx)},${Math.round(wy)}`);
-	const basePrefix = STATION_PREFIXES.length > 0
-		? STATION_PREFIXES[posHash % STATION_PREFIXES.length]
-		: 'Outpost';
+	const basePrefix = STATION_PREFIXES[posHash % STATION_PREFIXES.length];
 	const suffix = STATION_SUFFIXES[(posHash >>> 8) % STATION_SUFFIXES.length];
 	const designator = DESIGNATORS[(posHash >>> 16) % DESIGNATORS.length];
 
@@ -1012,8 +936,6 @@ export function generateStation(rng, wx, wy, angle) {
 		y: wy,
 		baseSize,
 		size: baseSize,
-		baseArms,
-		arms: baseArms,
 		angle,
 		spin: (rng() - 0.5) * 0.15,
 		baseColor: [baseColorR, baseColorG, baseColorB],
@@ -1025,8 +947,6 @@ export function generateStation(rng, wx, wy, angle) {
 		storedResearch: 0,
 		storedMinerals: 0,
 		coresAvailable: 0,
-		totalDocks: 0,
-		lastVisitTime: -9999,
 		// Science — accumulated from nearby planets
 		science: {},
 		// Cargo

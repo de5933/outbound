@@ -1,6 +1,6 @@
 import {
 	CHUNK_SIZE,
-	GRAVITY_RANGE_MULT,
+	GRAVITY_RANGE_MULT, GRAVITY_STRENGTH, MAX_GRAVITY_RANGE,
 	STAR_FIELD,
 	CLOUD_FIELD,
 	CLOUD_COUNT,
@@ -12,11 +12,12 @@ import {
 import { universe, zoom } from './state.js';
 import { generateAsteroid } from './objects/asteroid.js';
 import { generatePlanet } from './objects/planet.js';
-import { generateStation } from './objects/station.js';
+import { generateStation, registerStationName, stationId } from './objects/station.js';
 import { generateDebris } from './objects/debris.js';
+import { generateStarship } from './objects/starship.js';
 import { viewHalfExtent } from './camera.js';
 import {
-	loadPresetMap, getPresetChunkObjects, getPresetVisibleObjects,
+	loadPresetMap, getPresetChunkObjects,
 	presetSpawn, activePreset, presetName, addPresetObject, removePresetStarships, getAllPresetStations,
 } from './preset-map.js';
 
@@ -52,40 +53,23 @@ export const starLayers = [
 	{ parallax: 0.5, count: 1000, maxSize: 2.0, maxBright: 0.9 },
 	{ parallax: 0.7, count: 400, maxSize: 2.5, maxBright: 1.0 },
 ];
-for (const layer of starLayers) {
-	layer.stars = [];
-	for (let i = 0; i < layer.count; i++) {
-		layer.stars.push({
-			x: Math.random() * STAR_FIELD - STAR_FIELD / 2,
-			y: Math.random() * STAR_FIELD - STAR_FIELD / 2,
-			size: Math.random() * layer.maxSize + 0.3,
-			brightness: Math.random() * layer.maxBright + 0.1,
-		});
-	}
-}
 
 // Space clouds — dim nebula blobs at the deepest parallax layer
 export const clouds = [];
-{
-	const cloudRng = mulberry32(WORLD_SEED ^ 0xdeadbeef);
-	for (let i = 0; i < CLOUD_COUNT; i++) {
-		const h = CLOUD_HUES[Math.floor(cloudRng() * CLOUD_HUES.length)];
-		clouds.push({
-			x: cloudRng() * CLOUD_FIELD - CLOUD_FIELD / 2,
-			y: cloudRng() * CLOUD_FIELD - CLOUD_FIELD / 2,
-			radius: 300 + cloudRng() * 400,
-			color: h,
-			alpha: 1,
-			blobs: Array.from({ length: 3 + Math.floor(cloudRng() * 4) }, () => ({
-				ox: (cloudRng() - 0.5) * 250,
-				oy: (cloudRng() - 0.5) * 250,
-				r: 100 + cloudRng() * 200,
-			})),
-		});
-	}
-}
 
-function regenerateClouds() {
+function generateBackdrop() {
+	for (const layer of starLayers) {
+		layer.stars = [];
+		for (let i = 0; i < layer.count; i++) {
+			layer.stars.push({
+				x: Math.random() * STAR_FIELD - STAR_FIELD / 2,
+				y: Math.random() * STAR_FIELD - STAR_FIELD / 2,
+				size: Math.random() * layer.maxSize + 0.3,
+				brightness: Math.random() * layer.maxBright + 0.1,
+			});
+		}
+	}
+
 	clouds.length = 0;
 	const cloudRng = mulberry32(WORLD_SEED ^ 0xdeadbeef);
 	for (let i = 0; i < CLOUD_COUNT; i++) {
@@ -104,38 +88,19 @@ function regenerateClouds() {
 		});
 	}
 }
-
-function regenerateStars() {
-	for (const layer of starLayers) {
-		layer.stars = [];
-		for (let i = 0; i < layer.count; i++) {
-			layer.stars.push({
-				x: Math.random() * STAR_FIELD - STAR_FIELD / 2,
-				y: Math.random() * STAR_FIELD - STAR_FIELD / 2,
-				size: Math.random() * layer.maxSize + 0.3,
-				brightness: Math.random() * layer.maxBright + 0.1,
-			});
-		}
-	}
-}
+generateBackdrop();
 
 export function resetWorld(seed) {
 	worldMode = 'procedural';
 	WORLD_SEED = seed;
-	// Clear chunk cache and system layout
-	for (const key in chunkCache) delete chunkCache[key];
-	systemLayout = null;
-	systemLayoutSeed = null;
-	systemStations = null;
-	regenerateClouds();
-	regenerateStars();
+	clearChunks();
+	generateBackdrop();
 }
 
 export async function resetWorldPreset(mapName) {
 	await loadPresetMap(mapName);
 	worldMode = 'preset';
-	regenerateClouds();
-	regenerateStars();
+	generateBackdrop();
 }
 
 export { presetSpawn, activePreset, presetName };
@@ -143,8 +108,9 @@ export { presetSpawn, activePreset, presetName };
 // Generate a chunk of space objects for a given grid cell
 const chunkCache = {};
 
-function chunkKey(cx, cy) {
-	return cx + ',' + cy;
+function clearChunks() {
+	for (const key in chunkCache) delete chunkCache[key];
+	systemStations = null;
 }
 
 // ── Star System Layout ─────────────────────────────────────
@@ -175,21 +141,43 @@ function getSystemLayout() {
 	return systemLayout;
 }
 
+/** Every object in the chunks that overlap the box reaching `halfW` and `halfH` from (x, y). */
+export function objectsNear(x, y, halfW, halfH = halfW) {
+	const minCX = Math.floor((x - halfW) / CHUNK_SIZE);
+	const maxCX = Math.floor((x + halfW) / CHUNK_SIZE);
+	const minCY = Math.floor((y - halfH) / CHUNK_SIZE);
+	const maxCY = Math.floor((y + halfH) / CHUNK_SIZE);
+	const objects = [];
+	for (let cx = minCX; cx <= maxCX; cx++) {
+		for (let cy = minCY; cy <= maxCY; cy++) objects.push(...generateChunk(cx, cy));
+	}
+	return objects;
+}
+
+/** Acceleration at (x, y) from the planets whose gravity field reaches it. */
+export function gravityAt(x, y, planets) {
+	let ax = 0;
+	let ay = 0;
+	for (const planet of planets) {
+		const dx = planet.x - x;
+		const dy = planet.y - y;
+		const distSq = dx * dx + dy * dy;
+		const dist = Math.sqrt(distSq);
+		if (dist < 5 || dist > planet.radius * GRAVITY_RANGE_MULT) continue;
+		// Gravitational strength scales with planet radius (mass ~ r²)
+		const force = (planet.radius * planet.radius * GRAVITY_STRENGTH) / distSq;
+		ax += (dx / dist) * force;
+		ay += (dy / dist) * force;
+	}
+	return { ax, ay };
+}
+
 /** Return the first planet or star whose gravity field contains (x, y), or null. */
 function gravityFieldAt(x, y) {
-	const maxGravRange = 180 * GRAVITY_RANGE_MULT;
-	const minCX = Math.floor((x - maxGravRange) / CHUNK_SIZE);
-	const maxCX = Math.floor((x + maxGravRange) / CHUNK_SIZE);
-	const minCY = Math.floor((y - maxGravRange) / CHUNK_SIZE);
-	const maxCY = Math.floor((y + maxGravRange) / CHUNK_SIZE);
-	for (let cx = minCX; cx <= maxCX; cx++) {
-		for (let cy = minCY; cy <= maxCY; cy++) {
-			for (const obj of generateChunk(cx, cy)) {
-				if (obj.type !== 'planet') continue;
-				const range = obj.radius * GRAVITY_RANGE_MULT;
-				if (Math.hypot(obj.x - x, obj.y - y) <= range) return { x: obj.x, y: obj.y, range };
-			}
-		}
+	for (const obj of objectsNear(x, y, MAX_GRAVITY_RANGE)) {
+		if (obj.type !== 'planet') continue;
+		const range = obj.radius * GRAVITY_RANGE_MULT;
+		if (Math.hypot(obj.x - x, obj.y - y) <= range) return { x: obj.x, y: obj.y, range };
 	}
 	return null;
 }
@@ -218,7 +206,7 @@ export function generateChunk(cx, cy) {
 		return getPresetChunkObjects(cx, cy);
 	}
 
-	const key = chunkKey(cx, cy);
+	const key = cx + ',' + cy;
 	if (chunkCache[key]) return chunkCache[key];
 
 	const rng = mulberry32((cx * 73856093) ^ (cy * 19349663) ^ WORLD_SEED);
@@ -230,12 +218,12 @@ export function generateChunk(cx, cy) {
 	const chunkCenterY = cy * CHUNK_SIZE + CHUNK_SIZE / 2;
 
 	// Distance from chunk center to nearest star
+	// (Not Math.hypot, which can round differently and so change what existing seeds generate)
 	let nearestStarDist = Infinity;
 	for (const star of layout.stars) {
 		const dx = chunkCenterX - star.x;
 		const dy = chunkCenterY - star.y;
-		const dist = Math.sqrt(dx * dx + dy * dy);
-		if (dist < nearestStarDist) nearestStarDist = dist;
+		nearestStarDist = Math.min(nearestStarDist, Math.sqrt(dx * dx + dy * dy));
 	}
 
 	// Outside system boundary — no objects
@@ -250,28 +238,26 @@ export function generateChunk(cx, cy) {
 	const maxObjects = Math.floor(rng() * 4 * densityFactor) + (densityFactor > 0.3 ? 1 : 0);
 
 	// Generate system stars in this chunk (if they fall here)
-	for (const star of layout.stars) {
-		const scx = Math.floor(star.x / CHUNK_SIZE);
-		const scy = Math.floor(star.y / CHUNK_SIZE);
-		if (scx === cx && scy === cy) {
-			// Generate the star as a large hot planet (rendered distinctively)
-			const starR = star.radius;
-			const brightness = 0.8 + rng() * 0.2;
-			objects.push({
-				type: 'planet',
-				x: star.x,
-				y: star.y,
-				radius: starR,
-				color1: `rgb(255,${200 + Math.floor(rng() * 55)},${80 + Math.floor(rng() * 80)})`,
-				color2: `rgb(${200 + Math.floor(rng() * 55)},${140 + Math.floor(rng() * 60)},${20 + Math.floor(rng() * 40)})`,
-				rings: false,
-				angle: 0,
-				name: star === layout.stars[0] ? 'Primary' : `Companion ${layout.stars.indexOf(star)}`,
-				isStar: true,
-			});
-		}
-	}
+	layout.stars.forEach((star, i) => {
+		if (Math.floor(star.x / CHUNK_SIZE) !== cx || Math.floor(star.y / CHUNK_SIZE) !== cy) return;
+		// The star is a large hot planet (rendered distinctively)
+		rng(); // formerly the brightness, which nothing uses; still taken so existing seeds keep their worlds
+		objects.push({
+			type: 'planet',
+			x: star.x,
+			y: star.y,
+			radius: star.radius,
+			color1: `rgb(255,${200 + Math.floor(rng() * 55)},${80 + Math.floor(rng() * 80)})`,
+			color2: `rgb(${200 + Math.floor(rng() * 55)},${140 + Math.floor(rng() * 60)},${20 + Math.floor(rng() * 40)})`,
+			rings: false,
+			angle: 0,
+			name: i === 0 ? 'Primary' : `Companion ${i}`,
+			isStar: true,
+		});
+	});
 
+	// Only the home system has stations; elsewhere the player builds their own
+	const hasStations = !universe.homeSystemSeed || WORLD_SEED === universe.homeSystemSeed;
 	for (let i = 0; i < maxObjects; i++) {
 		const type = rng();
 		const wx = cx * CHUNK_SIZE + rng() * CHUNK_SIZE;
@@ -279,27 +265,19 @@ export function generateChunk(cx, cy) {
 		const angle = rng() * Math.PI * 2;
 
 		// Don't place objects on top of system stars
-		let tooCloseToStar = false;
-		for (const star of layout.stars) {
+		const onStar = layout.stars.some((star) => {
 			const dx = wx - star.x;
 			const dy = wy - star.y;
-			if (Math.sqrt(dx * dx + dy * dy) < star.radius * 2) {
-				tooCloseToStar = true;
-				break;
-			}
-		}
-		if (tooCloseToStar) continue;
+			return Math.sqrt(dx * dx + dy * dy) < star.radius * 2;
+		});
+		if (onStar) continue;
 
 		if (type < 0.5) {
 			objects.push(generateAsteroid(rng, wx, wy, angle));
 		} else if (type < 0.7) {
 			objects.push(generatePlanet(rng, wx, wy, angle));
 		} else if (type < 0.85) {
-			if (!universe.homeSystemSeed || WORLD_SEED === universe.homeSystemSeed) {
-				objects.push(generateStation(rng, wx, wy, angle));
-			} else {
-				objects.push(generateAsteroid(rng, wx, wy, angle));
-			}
+			objects.push(hasStations ? generateStation(rng, wx, wy, angle) : generateAsteroid(rng, wx, wy, angle));
 		} else {
 			objects.push(generateDebris(rng, wx, wy));
 		}
@@ -332,14 +310,74 @@ export function getSystemStations() {
 	if (!systemStations) {
 		// Chunks are filled only within the system radius of a star
 		const { stars, radius } = getSystemLayout();
-		const reach = radius + Math.max(...stars.map(s => Math.hypot(s.x, s.y)));
-		const chunks = Math.ceil(reach / CHUNK_SIZE);
-		for (let cx = -chunks; cx <= chunks; cx++) {
-			for (let cy = -chunks; cy <= chunks; cy++) generateChunk(cx, cy);
-		}
+		objectsNear(0, 0, radius + Math.max(...stars.map(s => Math.hypot(s.x, s.y))));
 		systemStations = getAllCachedStations();
 	}
 	return systemStations;
+}
+
+// ── Saving stations ────────────────────────────────────────
+
+/** What is kept of a station in a save: its progress, and for a station the player built, how to draw it. */
+export function serializeStation(s) {
+	return {
+		id: s.id, x: s.x, y: s.y, name: s.name, basePrefix: s.basePrefix,
+		level: s.level, storedResearch: s.storedResearch, storedMinerals: s.storedMinerals,
+		coresAvailable: s.coresAvailable || 0,
+		componentSold: s.componentSold || false,
+		availableCargo: s.availableCargo || [],
+		lastCargoGenTime: s.lastCargoGenTime ?? -9999,
+		science: s.science || {},
+		isDynamic: s.isDynamic || false,
+		onAsteroid: s.onAsteroid || null,
+		minedMinerals: s.minedMinerals || 0,
+		baseSize: s.baseSize, baseColor: s.baseColor,
+		angle: s.angle, spin: s.spin, color: s.color,
+	};
+}
+
+/** The progress of a saved station, to lay over the station as generated. */
+function savedStationState(saved) {
+	return {
+		id: saved.id || stationId(saved.x, saved.y),
+		name: saved.name,
+		level: saved.level,
+		storedResearch: saved.storedResearch ?? saved.storedScience ?? 0, // older saves stored research as science
+		storedMinerals: saved.storedMinerals,
+		coresAvailable: saved.coresAvailable || 0,
+		componentSold: saved.componentSold || false,
+		science: saved.science || {},
+		availableCargo: saved.availableCargo || [],
+		lastCargoGenTime: saved.lastCargoGenTime ?? -9999,
+		onAsteroid: saved.onAsteroid || null,
+		minedMinerals: saved.minedMinerals || 0,
+	};
+}
+
+/** Put saved stations back in the current world: rebuild the ones the player built, update the rest. */
+export function restoreStations(savedStations = []) {
+	for (const saved of savedStations) {
+		const state = savedStationState(saved);
+		// So cargo bound for it shows its name before the station is generated again
+		registerStationName(state);
+		if (saved.isDynamic) {
+			addObjectToWorld({
+				type: 'station',
+				x: saved.x, y: saved.y,
+				baseSize: saved.baseSize, size: saved.baseSize,
+				angle: saved.angle, spin: saved.spin,
+				baseColor: saved.baseColor, color: saved.color,
+				basePrefix: saved.basePrefix,
+				isDynamic: true,
+				...state,
+			});
+			continue;
+		}
+		// Find the matching station by id or position
+		const station = generateChunk(Math.floor(saved.x / CHUNK_SIZE), Math.floor(saved.y / CHUNK_SIZE)).find(obj =>
+			obj.type === 'station' && (obj.id === state.id || (Math.abs(obj.x - saved.x) < 1 && Math.abs(obj.y - saved.y) < 1)));
+		if (station) Object.assign(station, state);
+	}
 }
 
 // ── Interstellar ───────────────────────────────────────────
@@ -365,18 +403,13 @@ function generateInterstellarChunk(cx, cy) {
 	const rng = mulberry32((cx * 73856093) ^ (cy * 19349663) ^ (universe.interstellarSeed || 42));
 	const objects = [];
 
-	const count = rng() < INTERSTELLAR_STAR_DENSITY ? 1 : 0;
-	for (let i = 0; i < count; i++) {
+	if (rng() < INTERSTELLAR_STAR_DENSITY) {
 		const wx = cx * INTERSTELLAR_CHUNK_SIZE + rng() * INTERSTELLAR_CHUNK_SIZE;
 		const wy = cy * INTERSTELLAR_CHUNK_SIZE + rng() * INTERSTELLAR_CHUNK_SIZE;
 		const radius = 5 + rng() * 10;
 		const spectral = SPECTRAL_COLORS[Math.floor(rng() * SPECTRAL_COLORS.length)];
 		const prefix = STAR_PREFIXES[Math.floor(rng() * STAR_PREFIXES.length)];
 		const suffix = STAR_SUFFIXES[Math.floor(rng() * STAR_SUFFIXES.length)];
-		const name = suffix ? `${prefix} ${suffix}` : prefix;
-		// Deterministic system seed from position
-		const systemSeed = ((Math.round(wx) * 73856) ^ (Math.round(wy) * 19349)) >>> 0;
-
 		objects.push({
 			type: 'interstellar-star',
 			x: wx, y: wy,
@@ -384,8 +417,9 @@ function generateInterstellarChunk(cx, cy) {
 			color1: spectral.color1,
 			color2: spectral.color2,
 			brightness: 0.6 + rng() * 0.4,
-			name,
-			systemSeed,
+			name: suffix ? `${prefix} ${suffix}` : prefix,
+			// Deterministic system seed from position
+			systemSeed: ((Math.round(wx) * 73856) ^ (Math.round(wy) * 19349)) >>> 0,
 		});
 	}
 
@@ -402,83 +436,44 @@ const HOME_STAR = {
 	color2: 'rgb(255,200,50)',
 	brightness: 1.0,
 	name: 'Home',
-	systemSeed: 0, // will be set to homeSystemSeed on init
+	systemSeed: 0, // set to homeSystemSeed when used
 	isHome: true,
 };
+
+/** The home star, and every star in the interstellar chunks that overlap the square reaching `half` from (x, y). */
+export function starsNear(x, y, half) {
+	HOME_STAR.systemSeed = universe.homeSystemSeed || 0;
+	const stars = [HOME_STAR];
+	const minCX = Math.floor((x - half) / INTERSTELLAR_CHUNK_SIZE);
+	const maxCX = Math.floor((x + half) / INTERSTELLAR_CHUNK_SIZE);
+	const minCY = Math.floor((y - half) / INTERSTELLAR_CHUNK_SIZE);
+	const maxCY = Math.floor((y + half) / INTERSTELLAR_CHUNK_SIZE);
+	for (let cx = minCX; cx <= maxCX; cx++) {
+		for (let cy = minCY; cy <= maxCY; cy++) stars.push(...generateInterstellarChunk(cx, cy));
+	}
+	return stars;
+}
 
 /** Get interstellar objects visible on screen. */
 export function getInterstellarVisibleObjects(canvas, ship) {
 	const half = viewHalfExtent(canvas, zoom) + 200;
-	const scanRange = Math.max(half, INTERSTELLAR_CHUNK_SIZE * 1.5);
-	const minCX = Math.floor((ship.x - scanRange) / INTERSTELLAR_CHUNK_SIZE);
-	const maxCX = Math.floor((ship.x + scanRange) / INTERSTELLAR_CHUNK_SIZE);
-	const minCY = Math.floor((ship.y - scanRange) / INTERSTELLAR_CHUNK_SIZE);
-	const maxCY = Math.floor((ship.y + scanRange) / INTERSTELLAR_CHUNK_SIZE);
-
-	const visible = [];
-	// Always include home star
-	HOME_STAR.systemSeed = universe.homeSystemSeed || 0;
-	const hsx = HOME_STAR.x - ship.x;
-	const hsy = HOME_STAR.y - ship.y;
-	if (Math.abs(hsx) < half + HOME_STAR.radius && Math.abs(hsy) < half + HOME_STAR.radius) {
-		visible.push(HOME_STAR);
-	}
-
-	for (let cx = minCX; cx <= maxCX; cx++) {
-		for (let cy = minCY; cy <= maxCY; cy++) {
-			const objs = generateInterstellarChunk(cx, cy);
-			for (const obj of objs) {
-				const sx = obj.x - ship.x;
-				const sy = obj.y - ship.y;
-				if (Math.abs(sx) < half + obj.radius && Math.abs(sy) < half + obj.radius) {
-					visible.push(obj);
-				}
-			}
-		}
-	}
-	return visible;
-}
-
-/** Generate interstellar chunk for a given cell (used by update for proximity checks). */
-export function generateInterstellarChunkAt(cx, cy) {
-	return generateInterstellarChunk(cx, cy);
-}
-
-/** Get the home star object (for proximity checks that include it). */
-export function getHomeStar() {
-	HOME_STAR.systemSeed = universe.homeSystemSeed || 0;
-	return HOME_STAR;
+	return starsNear(ship.x, ship.y, half).filter(obj =>
+		Math.abs(obj.x - ship.x) < half + obj.radius && Math.abs(obj.y - ship.y) < half + obj.radius);
 }
 
 /** Save the current system's state to visitedSystems. */
 function saveCurrentSystem() {
 	if (universe.currentSystemSeed == null) return;
 	universe.visitedSystems[universe.currentSystemSeed] = {
-		stations: getAllCachedStations().map(s => ({
-			id: s.id, x: s.x, y: s.y, name: s.name, basePrefix: s.basePrefix,
-			level: s.level, storedResearch: s.storedResearch, storedMinerals: s.storedMinerals,
-			coresAvailable: s.coresAvailable || 0, componentSold: s.componentSold || false,
-			totalDocks: s.totalDocks, lastVisitTime: s.lastVisitTime,
-			availableCargo: s.availableCargo || [],
-			lastCargoGenTime: s.lastCargoGenTime || -9999,
-			science: s.science || {},
-			isDynamic: s.isDynamic || false,
-			onAsteroid: s.onAsteroid || null,
-			minedMinerals: s.minedMinerals || 0,
-			baseSize: s.baseSize, baseArms: s.baseArms, baseColor: s.baseColor,
-			angle: s.angle, spin: s.spin, color: s.color,
-		})),
+		stations: getAllCachedStations().map(serializeStation),
 	};
 }
 
 /** Enter a star system from interstellar space. The system left behind was saved by switchToInterstellar(). */
 export async function switchToSystem(seed, label) {
-	// Switch to new system — use preset loader if returning to a preset home
+	// Use the preset loader if returning to a preset home
 	if (seed === universe.homeSystemSeed && universe.homePresetMap) {
-		await loadPresetMap(universe.homePresetMap);
-		worldMode = 'preset';
-		regenerateClouds();
-		regenerateStars();
+		await resetWorldPreset(universe.homePresetMap);
 	} else {
 		resetWorld(seed);
 	}
@@ -488,56 +483,16 @@ export async function switchToSystem(seed, label) {
 
 	// Restore saved state if previously visited
 	const saved = universe.visitedSystems[seed];
-	if (saved) {
-		// Restore station state
-		for (const st of saved.stations || []) {
-			if (st.isDynamic) {
-				addObjectToWorld({
-					type: 'station', id: st.id, x: st.x, y: st.y,
-					baseSize: st.baseSize, size: st.baseSize,
-					baseArms: st.baseArms, arms: st.baseArms,
-					angle: st.angle, spin: st.spin,
-					baseColor: st.baseColor, color: st.color,
-					basePrefix: st.basePrefix, name: st.name,
-					level: st.level, storedResearch: savedResearch(st),
-					storedMinerals: st.storedMinerals,
-					coresAvailable: st.coresAvailable || 0, componentSold: st.componentSold || false,
-					totalDocks: st.totalDocks, lastVisitTime: st.lastVisitTime,
-					science: st.science || {},
-					availableCargo: st.availableCargo || [],
-					lastCargoGenTime: st.lastCargoGenTime || -9999,
-					isDynamic: true,
-					onAsteroid: st.onAsteroid || null,
-					minedMinerals: st.minedMinerals || 0,
-				});
-			} else {
-				const ccx = Math.floor(st.x / CHUNK_SIZE);
-				const ccy = Math.floor(st.y / CHUNK_SIZE);
-				const objs = generateChunk(ccx, ccy);
-				for (const obj of objs) {
-					if (obj.type === 'station' && (obj.id === st.id || (Math.abs(obj.x - st.x) < 1 && Math.abs(obj.y - st.y) < 1))) {
-						Object.assign(obj, {
-							id: st.id, level: st.level, name: st.name,
-							storedResearch: savedResearch(st), storedMinerals: st.storedMinerals,
-							coresAvailable: st.coresAvailable || 0, componentSold: st.componentSold || false,
-							totalDocks: st.totalDocks, lastVisitTime: st.lastVisitTime,
-							science: st.science || {},
-							availableCargo: st.availableCargo || [],
-							lastCargoGenTime: st.lastCargoGenTime || -9999,
-							onAsteroid: st.onAsteroid || null,
-							minedMinerals: st.minedMinerals || 0,
-						});
-						break;
-					}
-				}
-			}
-		}
-	}
+	if (saved) restoreStations(saved.stations);
 }
 
-/** A saved station's research. Older saves stored it as science. */
-export function savedResearch(saved) {
-	return saved.storedResearch ?? saved.storedScience ?? 0;
+/** Put the starship in the world, left where the ship is not carrying it. */
+export function placeStarship(x, y, angle) {
+	addObjectToWorld(generateStarship(x, y, angle));
+	universe.starshipPlaced = true;
+	universe.starshipX = x;
+	universe.starshipY = y;
+	universe.starshipAngle = angle;
 }
 
 /** Take the starship out of the world, because the ship is carrying it or it no longer exists. */
@@ -550,12 +505,9 @@ export function removeStarships() {
 
 /** Switch to interstellar mode. */
 export function switchToInterstellar() {
-	// Save current system state (synchronous — no need to reload)
 	saveCurrentSystem();
 	universe.mode = 'interstellar';
-	// Clear local chunk cache
-	for (const key in chunkCache) delete chunkCache[key];
-	systemStations = null;
+	clearChunks();
 }
 
 // Add a dynamically created object into the correct chunk
@@ -563,41 +515,17 @@ export function addObjectToWorld(obj) {
 	if (worldMode === 'preset') {
 		addPresetObject(obj);
 	} else {
-		const cx = Math.floor(obj.x / CHUNK_SIZE);
-		const cy = Math.floor(obj.y / CHUNK_SIZE);
-		const key = chunkKey(cx, cy);
-		// Ensure the chunk is generated first so we append to the existing array
-		generateChunk(cx, cy);
-		chunkCache[key].push(obj);
+		// generateChunk makes sure the chunk exists, so the object joins what is generated there
+		generateChunk(Math.floor(obj.x / CHUNK_SIZE), Math.floor(obj.y / CHUNK_SIZE)).push(obj);
 		systemStations = null;
 	}
 }
 
 // Collect all visible space objects
 export function getVisibleObjects(canvas, ship) {
-	if (worldMode === 'preset') {
-		return getPresetVisibleObjects(canvas, ship);
-	}
-
 	const half = viewHalfExtent(canvas, zoom) + 200;
-	const minCX = Math.floor((ship.x - half) / CHUNK_SIZE);
-	const maxCX = Math.floor((ship.x + half) / CHUNK_SIZE);
-	const minCY = Math.floor((ship.y - half) / CHUNK_SIZE);
-	const maxCY = Math.floor((ship.y + half) / CHUNK_SIZE);
-
-	const visible = [];
-	for (let cx = minCX; cx <= maxCX; cx++) {
-		for (let cy = minCY; cy <= maxCY; cy++) {
-			const objs = generateChunk(cx, cy);
-			for (const obj of objs) {
-				const sx = obj.x - ship.x;
-				const sy = obj.y - ship.y;
-				const r = obj.radius || obj.size || 60;
-				if (Math.abs(sx) < half + r && Math.abs(sy) < half + r) {
-					visible.push(obj);
-				}
-			}
-		}
-	}
-	return visible;
+	return objectsNear(ship.x, ship.y, half).filter(obj => {
+		const r = obj.radius || obj.size || 60;
+		return Math.abs(obj.x - ship.x) < half + r && Math.abs(obj.y - ship.y) < half + r;
+	});
 }

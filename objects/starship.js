@@ -23,16 +23,6 @@ export function generateStarship(x, y, angle) {
 }
 
 export function renderStarship(ctx, sx, sy, obj, gameTime) {
-	try {
-		_renderStarship(ctx, sx, sy, obj, gameTime);
-	} catch (e) {
-		// Fallback — simple rectangle
-		ctx.fillStyle = 'rgb(120,130,150)';
-		ctx.fillRect(sx - 40, sy - 8, 80, 16);
-	}
-}
-
-function _renderStarship(ctx, sx, sy, obj, gameTime) {
 	const len = RAMJET_LENGTH;
 	const w = RAMJET_WIDTH;
 	const scoopR = RAMJET_SCOOP_RADIUS;
@@ -217,18 +207,9 @@ function _renderStarship(ctx, sx, sy, obj, gameTime) {
 		const alpha = 0.2 + Math.sin(gameTime * 2.5 + ring * 1.2) * 0.1;
 		ctx.strokeStyle = `rgba(180,190,200,${alpha})`;
 		ctx.lineWidth = 1;
-		// Draw as ellipse (flattened circle for side view)
-		// Draw ring as a narrow oval (side view)
-		const rx = 3;
-		const kappa = 0.5522848;
-		const ox = rx * kappa;
-		const oy = ringR * kappa;
+		// A narrow oval: the ring seen from the side
 		ctx.beginPath();
-		ctx.moveTo(ringX, -ringR);
-		ctx.bezierCurveTo(ringX + ox, -ringR, ringX + rx, -oy, ringX + rx, 0);
-		ctx.bezierCurveTo(ringX + rx, oy, ringX + ox, ringR, ringX, ringR);
-		ctx.bezierCurveTo(ringX - ox, ringR, ringX - rx, oy, ringX - rx, 0);
-		ctx.bezierCurveTo(ringX - rx, -oy, ringX - ox, -ringR, ringX, -ringR);
+		ctx.ellipse(ringX, 0, 3, ringR, 0, 0, Math.PI * 2);
 		ctx.stroke();
 	}
 

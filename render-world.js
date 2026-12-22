@@ -120,7 +120,7 @@ function renderObjects(ctx, cx, cy, objects, ship, gameTime) {
 	}
 }
 
-export function renderInterstellarStar(ctx, sx, sy, obj, gameTime) {
+function renderInterstellarStar(ctx, sx, sy, obj, gameTime) {
 	const r = obj.radius;
 	const pulse = 0.8 + Math.sin(gameTime * 1.5 + obj.x * 0.01) * 0.2;
 

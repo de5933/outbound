@@ -1,8 +1,7 @@
 import { CHUNK_SIZE } from './constants.js';
 import { mulberry32 } from './world.js';
-import { registerStationName } from './objects/station.js';
-import { zoom } from './state.js';
-import { viewHalfExtent } from './camera.js';
+import { registerStationName, stationId } from './objects/station.js';
+import { asteroidVerts } from './objects/asteroid.js';
 
 // Loaded preset state
 let presetObjects = [];
@@ -14,6 +13,7 @@ export let presetName = '';
 // Load and hydrate a preset map from JSON
 export async function loadPresetMap(name) {
 	const resp = await fetch(`maps/${name}.json`);
+	if (!resp.ok) throw new Error(`map "${name}" could not be loaded (${resp.status})`);
 	const data = await resp.json();
 
 	presetObjects = data.objects.map(hydrate);
@@ -23,13 +23,11 @@ export async function loadPresetMap(name) {
 
 	// Bucket objects into chunks for generateChunk compatibility
 	presetChunkCache = {};
-	for (const obj of presetObjects) {
-		const cx = Math.floor(obj.x / CHUNK_SIZE);
-		const cy = Math.floor(obj.y / CHUNK_SIZE);
-		const key = cx + ',' + cy;
-		if (!presetChunkCache[key]) presetChunkCache[key] = [];
-		presetChunkCache[key].push(obj);
-	}
+	for (const obj of presetObjects) getPresetChunkObjects(...chunkOf(obj)).push(obj);
+}
+
+function chunkOf(obj) {
+	return [Math.floor(obj.x / CHUNK_SIZE), Math.floor(obj.y / CHUNK_SIZE)];
 }
 
 // Return preset objects in a given chunk (matches generateChunk signature)
@@ -42,11 +40,7 @@ export function getPresetChunkObjects(cx, cy) {
 // Add a dynamic object to the preset world
 export function addPresetObject(obj) {
 	presetObjects.push(obj);
-	const cx = Math.floor(obj.x / CHUNK_SIZE);
-	const cy = Math.floor(obj.y / CHUNK_SIZE);
-	const key = cx + ',' + cy;
-	if (!presetChunkCache[key]) presetChunkCache[key] = [];
-	presetChunkCache[key].push(obj);
+	getPresetChunkObjects(...chunkOf(obj)).push(obj);
 }
 
 // Remove starships from the preset world
@@ -60,21 +54,6 @@ export function removePresetStarships() {
 // Get all preset stations (for save game)
 export function getAllPresetStations() {
 	return presetObjects.filter(obj => obj.type === 'station');
-}
-
-// Filter all preset objects to those visible on screen
-export function getPresetVisibleObjects(canvas, ship) {
-	const half = viewHalfExtent(canvas, zoom) + 200;
-	const visible = [];
-	for (const obj of presetObjects) {
-		const sx = obj.x - ship.x;
-		const sy = obj.y - ship.y;
-		const r = obj.radius || obj.size || 60;
-		if (Math.abs(sx) < half + r && Math.abs(sy) < half + r) {
-			visible.push(obj);
-		}
-	}
-	return visible;
 }
 
 // Hydrate a JSON object into the render-ready shape expected by the game
@@ -111,7 +90,6 @@ function hydratePlanet(raw) {
 
 function hydrateStation(raw) {
 	const baseSize = raw.size || 25;
-	const baseArms = raw.arms || 3;
 	const name = raw.name || 'Station';
 	// Extract prefix from name (everything before last space)
 	const lastSpace = name.lastIndexOf(' ');
@@ -124,13 +102,11 @@ function hydrateStation(raw) {
 	const station = {
 		type: 'station',
 		// Saves and cargo refer to stations by id, so a map gives an explicit one when it moves a station
-		id: raw.id || `st_${Math.round(raw.x)}_${Math.round(raw.y)}`,
+		id: raw.id || stationId(raw.x, raw.y),
 		x: raw.x,
 		y: raw.y,
 		baseSize,
 		size: baseSize,
-		baseArms,
-		arms: baseArms,
 		angle: raw.angle || 0,
 		spin: raw.spin || 0.05,
 		baseColor,
@@ -141,8 +117,6 @@ function hydrateStation(raw) {
 		storedResearch: raw.storedResearch || 0,
 		storedMinerals: raw.storedMinerals || 0,
 		coresAvailable: raw.coresAvailable || 0,
-		totalDocks: 0,
-		lastVisitTime: -9999,
 		science: {},
 		availableCargo: [],
 		lastCargoGenTime: -9999,
@@ -154,7 +128,7 @@ function hydrateStation(raw) {
 function hydrateAsteroid(raw) {
 	const radius = raw.radius || 20;
 	// Generate verts deterministically from position if not provided
-	const verts = raw.verts || generateVerts(raw.x, raw.y, radius);
+	const verts = raw.verts || asteroidVerts(mulberry32(Math.floor(raw.x * 73856093) ^ Math.floor(raw.y * 19349663)), radius);
 	const shade = 60;
 	return {
 		type: 'asteroid',
@@ -175,16 +149,4 @@ function hydrateDebris(raw) {
 		y: raw.y,
 		pieces: raw.pieces || [],
 	};
-}
-
-function generateVerts(x, y, radius) {
-	const rng = mulberry32(Math.floor(x * 73856093) ^ Math.floor(y * 19349663));
-	const verts = [];
-	const n = 7 + Math.floor(rng() * 5);
-	for (let j = 0; j < n; j++) {
-		const a = (j / n) * Math.PI * 2;
-		const r = radius * (0.7 + rng() * 0.5);
-		verts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
-	}
-	return verts;
 }

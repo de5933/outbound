@@ -1,5 +1,7 @@
 import { drawFlowLine } from './render-world.js';
-import { LIFE_SUPPORT_MAX, GRAVITY_STRENGTH, GRAVITY_RANGE_MULT } from './constants.js';
+import { GRAVITY_STRENGTH, GRAVITY_RANGE_MULT } from './constants.js';
+import { gravityAt } from './world.js';
+import { shipO2Max } from './objects/station.js';
 
 function drawFlame(ctx, x, y, degrees, len, color1, color2) {
 	const rad = ((degrees + 90) * Math.PI) / 180;
@@ -99,7 +101,7 @@ function renderEngineHousing(ctx, W, L) {
 function renderCockpit(ctx, W, L, ship) {
 	const cockpitR = 4;
 	const cockpitY = L / 4;
-	const lsRatio = ship.lifeSupport / LIFE_SUPPORT_MAX;
+	const lsRatio = Math.min(1, ship.lifeSupport / shipO2Max(ship));
 	// Outer glow when lit
 	if (lsRatio > 0) {
 		const glowR = cockpitR + 3 + lsRatio * 4;
@@ -253,15 +255,10 @@ export function renderShip(ctx, cx, cy, ship, thrusters) {
 }
 
 
-export function renderTrajectory(ctx, cx, cy, ship, visibleObjects) {
+/** The path the ship will take if it coasts, bent by the gravity of `planets`. */
+export function renderTrajectory(ctx, cx, cy, ship, planets) {
 	const speed = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
 	if (speed < 2) return;
-
-	// Collect nearby planets for gravity simulation
-	const planets = [];
-	for (const obj of visibleObjects) {
-		if (obj.type === 'planet') planets.push(obj);
-	}
 
 	// Simulate forward with fixed timestep
 	const simDt = 0.02;
@@ -275,19 +272,9 @@ export function renderTrajectory(ctx, cx, cy, ship, visibleObjects) {
 	ctx.moveTo(cx, cy);
 
 	for (let i = 1; i <= steps; i++) {
-		// Apply gravity from all planets
-		for (const planet of planets) {
-			const dx = planet.x - px;
-			const dy = planet.y - py;
-			const distSq = dx * dx + dy * dy;
-			const dist = Math.sqrt(distSq);
-			const gravRange = planet.radius * GRAVITY_RANGE_MULT;
-			if (dist < 5 || dist > gravRange) continue;
-			const G = planet.radius * planet.radius * GRAVITY_STRENGTH;
-			const force = G / distSq;
-			pvx += (dx / dist) * force * simDt;
-			pvy += (dy / dist) * force * simDt;
-		}
+		const gravity = gravityAt(px, py, planets);
+		pvx += gravity.ax * simDt;
+		pvy += gravity.ay * simDt;
 
 		// Integrate position
 		px += pvx * simDt;
@@ -312,12 +299,11 @@ export function renderTrajectory(ctx, cx, cy, ship, visibleObjects) {
 	ctx.stroke();
 }
 
-export function renderOrbitalVector(ctx, cx, cy, ship, visibleObjects) {
-	// Find the closest planet whose gravity range the ship is inside
+/** Dashed line showing the velocity for a circular orbit of the nearest planet whose gravity holds the ship. */
+export function renderOrbitalVector(ctx, cx, cy, ship, planets) {
 	let closest = null;
 	let closestDist = Infinity;
-	for (const obj of visibleObjects) {
-		if (obj.type !== 'planet') continue;
+	for (const obj of planets) {
 		const dx = obj.x - ship.x;
 		const dy = obj.y - ship.y;
 		const dist = Math.sqrt(dx * dx + dy * dy);

@@ -1,6 +1,10 @@
 export const keys = {};
 export const justPressed = {};
-export let wheelDelta = 0;
+let wheelDelta = 0;
+
+export function clearJustPressed() {
+	for (const k in justPressed) delete justPressed[k];
+}
 
 export function consumeWheelDelta() {
 	const d = wheelDelta;
