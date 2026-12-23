@@ -17,7 +17,7 @@ import {
 import { applyCamera, snapCamera, updateCamera, viewHalfExtent } from './camera.js';
 import { update, requestRespawn } from './update.js';
 import { clearJustPressed, consumeWheelDelta } from './input.js';
-import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName } from './saves.js';
+import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName, clearStorage } from './saves.js';
 import { openMenu, openPanel, closeMenu, isMenuVisible, onPanelShow, setMenuStatus } from './menu.js';
 import { registerStationName, shipFuelMax, shipO2Max } from './objects/station.js';
 import { homeGalaxy, renderGalaxy, setGalaxy } from './galaxy.js';
@@ -943,7 +943,7 @@ window.cheat = {
 		return `Chunk borders: ${showChunkBorders ? 'ON' : 'OFF'}`;
 	},
 	clearAllSaves() {
-		localStorage.clear();
+		clearStorage();
 		location.reload();
 		return 'All saves cleared. Reloading...';
 	},

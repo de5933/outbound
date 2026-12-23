@@ -17,6 +17,13 @@ export function deleteSave(key) {
 	localStorage.removeItem(key);
 }
 
+/** Remove everything the game has stored (saves and settings), leaving other apps on the same origin alone. */
+export function clearStorage() {
+	Object.keys(localStorage)
+		.filter(key => key.startsWith('space-game-'))
+		.forEach(key => localStorage.removeItem(key));
+}
+
 /** Parsed save data, or null if it is missing or unreadable. */
 export function readSave(key) {
 	try {
