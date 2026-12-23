@@ -13,11 +13,58 @@ import {
 } from './icons.js';
 import { objectsNear } from './world.js';
 import { universe, godMode } from './state.js';
+import { tapKey, touchUi } from './input.js';
+import { addTapZone, clearTapZones } from './tap-zones.js';
 import {
 	levelReqs, researchPerScience, stationPopulation, getStationMenuItems, getScienceEntries, getStationScienceEntries,
 	shipCargoUsed, shipCargoCapacity, shipFuelMax, shipO2Max, lookupStationName, stationMaxDockSpeed, stationDrawSize,
 	getHoldItems,
 } from './objects/station.js';
+
+// Rows of the in-game menus, tall enough on touch screens to hit with a finger
+const MENU_ROW = touchUi ? 25 : 18;
+const LIST_ROW = touchUi ? 26 : 20;
+const STATION_MENU_HEIGHT = touchUi ? 384 : 328;
+
+const HINT_KEYS = { SPACE: 'Space', TAB: 'Tab', DEL: 'Delete', F: 'KeyF', T: 'KeyT', Y: 'KeyY', N: 'KeyN' };
+
+/**
+ * Centered key hints like '[SPACE] Open  [F] Undock', each of which can also be clicked. On touch screens they
+ * are drawn as buttons without the keys. Uses the current font and color.
+ */
+export function drawKeyHints(ctx, text, cx, y) {
+	const hints = text.split('  ').flatMap((part) => {
+		const [, key, label] = part.match(/^\[(.+?)\] (.*)$/);
+		const code = HINT_KEYS[key];
+		if (touchUi && !code) return []; // W/S: rows are tapped instead
+		return [{ code, label: touchUi ? label : part }];
+	});
+	const pad = touchUi ? 12 : 0;
+	const gap = 8;
+	const widths = hints.map(h => ctx.measureText(h.label).width + pad * 2);
+	let x = cx - (widths.reduce((a, b) => a + b, 0) + gap * (hints.length - 1)) / 2;
+	ctx.textAlign = 'left';
+	hints.forEach(({ code, label }, i) => {
+		if (touchUi) {
+			ctx.strokeStyle = 'rgba(80,180,255,0.5)';
+			ctx.lineWidth = 1;
+			ctx.strokeRect(x, y - 19, widths[i], 28);
+		}
+		ctx.fillText(label, x + pad, y);
+		const grow = touchUi ? 4 : 0;
+		if (code) addTapZone(ctx, x - grow, y - 19 - grow, widths[i] + grow * 2, 28 + grow * 2, () => tapKey(code));
+		x += widths[i] + gap;
+	});
+	ctx.textAlign = 'start';
+}
+
+/** Shrink what is drawn next around the middle of the screen, if a panel of this size wouldn't fit. */
+function fitPanel(ctx, canvas, w, h) {
+	const s = Math.min(1, (canvas.width - 8) / w, (canvas.height - 8) / h);
+	ctx.translate(canvas.width / 2, canvas.height / 2);
+	ctx.scale(s, s);
+	ctx.translate(-canvas.width / 2, -canvas.height / 2);
+}
 
 /** Build an rgba() string from the global TEXT_COLOR with a given alpha. */
 function textColor(alpha) {
@@ -319,6 +366,7 @@ export function renderHold(ctx, canvas, ship, gameTime) {
 	const capacity = shipCargoCapacity(ship);
 	ctx.fillStyle = used / capacity > 0.9 ? 'rgba(255,100,100,0.9)' : textColor(0.9);
 	ctx.fillText(`Hold ${used}/${capacity}`, x, y);
+	addTapZone(ctx, x, y - 14, HOLD_COLUMNS * pitch, bottom - y + 14, () => tapKey('KeyT'));
 	y -= lineH;
 
 	if (ship.hasStationCore) {
@@ -343,7 +391,7 @@ export function renderHold(ctx, canvas, ship, gameTime) {
 }
 
 /** Drawn in screen space so the text keeps its size at any zoom. */
-export function renderScienceCounter(ctx, cx, cy, ship, gameTime, zoom) {
+export function renderScienceCounter(ctx, cx, cy, ship, gameTime, zoom, reach) {
 	const hasScience = ship.gatheringScience && ship.gatheringScience.length > 0;
 	const hasMinerals = ship.gatheringMinerals;
 	if ((!hasScience && !hasMinerals) || ship.dead) return;
@@ -359,8 +407,9 @@ export function renderScienceCounter(ctx, cx, cy, ship, gameTime, zoom) {
 	const totalItems = (hasScience ? ship.gatheringScience.length : 0) + (hasMinerals ? 1 : 0);
 	// Only the ship's on-screen size follows zoom. The nose cone tip sits 10 past half its
 	// length (renderNoseCone), which clears the ship at any rotation. The cargo bar and its
-	// label hang below the last text line, so lift past them too.
-	const shipTop = cy - (SHIP_LENGTH / 2 + 10) * zoom;
+	// label hang below the last text line, so lift past them too. The dock prompt sits between
+	// the flight widget and the text.
+	const shipTop = cy - Math.max((SHIP_LENGTH / 2 + 10) * zoom, reach + 22);
 	const belowLastLine = hasMinerals ? 30 : 0;
 	let y = shipTop - 16 - belowLastLine - (totalItems - 1) * lineHeight;
 
@@ -426,22 +475,23 @@ export function renderGameOver(ctx, cx, cy, ship) {
 	}
 }
 
-export function renderInteractPrompt(ctx, cx, cy, ship, gameTime) {
+export function renderInteractPrompt(ctx, cx, cy, ship, gameTime, reach) {
 	if (ship.dead || ship.interacting) return;
 	if (!ship.nearStation) return;
-	// Show "Press F to interact" near ship
+	// Above the flight widget, which reaches this far from the ship
+	const y = cy - reach - 14;
 	const pulse = 0.6 + Math.sin(gameTime * 4) * 0.2;
 	ctx.fillStyle = textColor(pulse);
 	ctx.font = `13px ${FONT_FAMILY}`;
 	ctx.textAlign = 'center';
 	if (ship.nearStation.type === 'starship') {
-		ctx.fillText(ship.dockedWithRamjet ? '[F] Detach Ramjet' : '[F] Attach Ramjet', cx, cy - 50);
+		drawKeyHints(ctx, ship.dockedWithRamjet ? '[F] Detach Ramjet' : '[F] Attach Ramjet', cx, y);
 	} else {
 		const maxDock = stationMaxDockSpeed(ship.nearStation);
 		const speed = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
 		const ok = speed <= maxDock;
 		if (!ok) ctx.fillStyle = `rgba(255,140,140,${pulse})`;
-		ctx.fillText(`[F] Dock — max ${Math.round(maxDock)} m/s`, cx, cy - 50);
+		drawKeyHints(ctx, `[F] Dock — max ${Math.round(maxDock)} m/s`, cx, y);
 	}
 	ctx.textAlign = 'start';
 }
@@ -456,10 +506,12 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 	const sciLines = sciEntries.length ? sciEntries.length + 1 : 1;
 	const holdLines = holdItems.length ? holdItems.length + 1 : 2;
 	const totalLines = sciLines + holdLines + 1;
-	const menuH = 86 + totalLines * 20;
+	const menuH = 86 + totalLines * LIST_ROW;
 	const menuX = (canvas.width - menuW) / 2;
 	const menuY = (canvas.height - menuH) / 2;
 
+	ctx.save();
+	fitPanel(ctx, canvas, menuW, menuH);
 	drawMenuPanel(ctx, canvas, menuX, menuY, menuW, menuH);
 
 	// Title
@@ -476,7 +528,7 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 	ctx.font = `bold 13px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.6);
 	ctx.fillText('Science', leftCol, y);
-	y += 20;
+	y += LIST_ROW;
 
 	ctx.font = `12px ${FONT_FAMILY}`;
 	if (sciEntries.length) {
@@ -487,12 +539,12 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 			ctx.textAlign = 'right';
 			ctx.fillText(`${formatAmount(entry.amount)}`, menuX + menuW - 24, y);
 			ctx.textAlign = 'left';
-			y += 20;
+			y += LIST_ROW;
 		}
 	} else {
 		ctx.fillStyle = textColor(0.4);
 		ctx.fillText('  None', leftCol, y);
-		y += 20;
+		y += LIST_ROW;
 	}
 
 	// Divider
@@ -506,13 +558,15 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 	ctx.font = `bold 13px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.6);
 	ctx.fillText(`Hold (${Math.floor(used)}/${shipCargoCapacity(ship)})`, leftCol, y);
-	y += 20;
+	y += LIST_ROW;
 
 	ctx.font = `12px ${FONT_FAMILY}`;
 	if (holdItems.length) {
 		for (let i = 0; i < holdItems.length; i++) {
 			const item = holdItems[i];
 			const isSel = i === ship.inventoryIndex;
+			// Only selects, as using an item can throw it away
+			addTapZone(ctx, leftCol - 4, y - 4 - LIST_ROW / 2, menuW - 40, LIST_ROW, () => { ship.inventoryIndex = i; });
 
 			if (isSel) {
 				const rowH = 16;
@@ -539,12 +593,12 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 			ctx.fillStyle = textColor(isSel ? 0.9 : 0.5);
 			ctx.fillText(`${Math.floor(item.amount)}`, menuX + menuW - 24, y);
 			ctx.textAlign = 'left';
-			y += 20;
+			y += LIST_ROW;
 		}
 	} else {
 		ctx.fillStyle = textColor(0.4);
 		ctx.fillText('  Empty', leftCol, y);
-		y += 20;
+		y += LIST_ROW;
 	}
 
 	// Deploy confirmation overlay
@@ -567,14 +621,15 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 		ctx.font = `11px ${FONT_FAMILY}`;
 		const pulse = 0.7 + Math.sin(gameTime * 4) * 0.2;
 		ctx.fillStyle = textColor(pulse);
-		ctx.fillText('[Y] Confirm   [N] Cancel', dlgX + dlgW / 2, dlgY + 44);
-		ctx.textAlign = 'start';
+		clearTapZones(); // of the rows it covers
+		drawKeyHints(ctx, '[Y] Confirm  [N] Cancel', dlgX + dlgW / 2, dlgY + 44);
 	}
 
 	// Footer: what Space (or Delete) does to the selected row. In interstellar space nothing can be used.
 	const sel = holdItems[ship.inventoryIndex];
 	const action = universe.mode === 'local' && sel && INVENTORY_ACTIONS[sel.type];
 	drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, action ? `${action}  [T] Close` : '[T] Close');
+	ctx.restore();
 }
 
 const INVENTORY_ACTIONS = {
@@ -586,7 +641,7 @@ const INVENTORY_ACTIONS = {
 	'salvage-ramjet': '[SPACE] Salvage',
 };
 
-export function renderStationCoreHUD(ctx, canvas, ship, gameTime) {
+export function renderStationCoreHUD(ctx, canvas, ship, gameTime, reach) {
 	if (ship.dead) return;
 
 	// Deploy message (success/failure feedback)
@@ -595,7 +650,7 @@ export function renderStationCoreHUD(ctx, canvas, ship, gameTime) {
 		ctx.font = `bold 16px ${FONT_FAMILY}`;
 		ctx.textAlign = 'center';
 		ctx.fillStyle = textColor(alpha);
-		ctx.fillText(ship.deployMessage, canvas.width / 2, canvas.height / 2 - 100);
+		ctx.fillText(ship.deployMessage, canvas.width / 2, canvas.height / 2 - reach - 64);
 		ctx.textAlign = 'start';
 	}
 }
@@ -604,15 +659,15 @@ export function renderStationCoreHUD(ctx, canvas, ship, gameTime) {
 function drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, text) {
 	ctx.fillStyle = textColor(0.5 + Math.sin(gameTime * 3) * 0.2);
 	ctx.font = `13px ${FONT_FAMILY}`;
-	ctx.textAlign = 'center';
-	ctx.fillText(text, menuX + menuW / 2, menuY + menuH - 18);
-	ctx.textAlign = 'start';
+	drawKeyHints(ctx, text, menuX + menuW / 2, menuY + menuH - 18);
 }
 
 /** Helper: draw the standard menu panel frame (background, border, corner accents). */
 function drawMenuPanel(ctx, canvas, menuX, menuY, menuW, menuH) {
+	clearTapZones(); // the HUD can't be used behind a menu
+	// Dim the whole screen, however much the panel was shrunk to fit
 	ctx.fillStyle = 'rgba(0,0,0,0.5)';
-	ctx.fillRect(0, 0, canvas.width, canvas.height);
+	ctx.fillRect(-canvas.width * 2, -canvas.height * 2, canvas.width * 5, canvas.height * 5);
 	ctx.fillStyle = 'rgba(10,15,30,0.95)';
 	ctx.fillRect(menuX, menuY, menuW, menuH);
 	ctx.strokeStyle = 'rgba(80,180,255,0.6)';
@@ -627,16 +682,25 @@ function drawMenuPanel(ctx, canvas, menuX, menuY, menuW, menuH) {
 	ctx.beginPath(); ctx.moveTo(menuX + menuW - accentLen, menuY + menuH); ctx.lineTo(menuX + menuW, menuY + menuH); ctx.lineTo(menuX + menuW, menuY + menuH - accentLen); ctx.stroke();
 }
 
-/** Helper: render a list of menu items with selection highlight and number keys. */
-function drawMenuItems(ctx, items, selectedIndex, leftCol, menuX, menuW, startY, gameTime) {
+/** Make a menu row, with its text at y, act as if it was selected and Space was pressed. */
+function addRowZone(ctx, leftCol, y, menuW, rowH, ship, indexKey, index) {
+	addTapZone(ctx, leftCol - 4, y - 4 - rowH / 2, menuW - 40, rowH, () => {
+		ship[indexKey] = index;
+		tapKey('Space');
+	});
+}
+
+/** Helper: render a list of menu items with selection highlight and number keys. `indexKey` is the ship's selection to set on tap. */
+function drawMenuItems(ctx, items, ship, indexKey, leftCol, menuX, menuW, startY, gameTime) {
 	let y = startY;
 	const nameCol = leftCol + 22; // clear of the numbers
 	let selectableNum = 0; // counter for selectable items (1-based display)
 	ctx.font = `12px ${FONT_FAMILY}`;
 	for (let i = 0; i < items.length; i++) {
 		const item = items[i];
-		const isSel = i === selectedIndex;
+		const isSel = i === ship[indexKey];
 		const numLabel = item.selectable ? ++selectableNum : 0;
+		if (item.selectable) addRowZone(ctx, leftCol, y, menuW, MENU_ROW, ship, indexKey, i);
 
 		if (item.selectable && isSel) {
 			const pulse = 0.15 + Math.sin(gameTime * 4) * 0.05;
@@ -692,7 +756,7 @@ function drawMenuItems(ctx, items, selectedIndex, leftCol, menuX, menuW, startY,
 			drawAtom(ctx, menuX + menuW - 24 - statusW - 11, y - 4, 13, RESEARCH_COLOR, isSel ? 1 : 0.8);
 		}
 
-		y += 18;
+		y += MENU_ROW;
 	}
 	return y;
 }
@@ -705,11 +769,13 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 	const level = station.level || 1;
 
 	const menuW = 340;
-	const menuH = 328;
+	const menuH = STATION_MENU_HEIGHT;
 	const menuX = (canvas.width - menuW) / 2;
 	const menuY = (canvas.height - menuH) / 2;
 	const leftCol = menuX + 24;
 
+	ctx.save();
+	fitPanel(ctx, canvas, menuW, menuH);
 	drawMenuPanel(ctx, canvas, menuX, menuY, menuW, menuH);
 
 	// Station name header
@@ -770,7 +836,7 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 
 	// Top-level menu items
 	const menuItems = getStationMenuItems(station, ship);
-	drawMenuItems(ctx, menuItems, ship.menuIndex || 0, leftCol, menuX, menuW, y, gameTime);
+	drawMenuItems(ctx, menuItems, ship, 'menuIndex', leftCol, menuX, menuW, y, gameTime);
 
 	drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, '[W/S] Select  [SPACE] Open  [F] Undock');
 
@@ -786,10 +852,12 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 		const cat = menuItems.find(m => m.id === ship.stationSubMenu);
 		if (cat) renderCategorySubMenu(ctx, panel, cat, ship, gameTime);
 	}
+	ctx.restore();
 }
 
 /** Cover the station menu with a sub-menu's panel, title and subtitle. */
 function drawSubMenuFrame(ctx, { menuX, menuY, menuW, menuH }, title, subtitle) {
+	clearTapZones(); // of the menu it covers
 	ctx.fillStyle = 'rgba(10,15,30,0.97)';
 	ctx.fillRect(menuX + 1, menuY + 1, menuW - 2, menuH - 2);
 	ctx.strokeStyle = 'rgba(80,180,255,0.6)';
@@ -813,18 +881,20 @@ function drawSubMenuFrame(ctx, { menuX, menuY, menuW, menuH }, title, subtitle) 
  * A sub-menu with an "All" row, then one row per entry, as used to move science and cargo.
  * `drawValue(value, y, isSel)` draws a row's value on the right; each row is { label, value, drawIcon(x, y, alpha) }.
  */
-function renderListSubMenu(ctx, panel, { title, subtitle, allLabel, allValue, rows, selIdx, drawValue, footer }, gameTime) {
+function renderListSubMenu(ctx, panel, { title, subtitle, allLabel, allValue, rows, ship, indexKey, drawValue, footer }, gameTime) {
 	const { menuX, menuY, menuW, menuH, leftCol } = panel;
 	drawSubMenuFrame(ctx, panel, title, subtitle);
-	const rowH = 20;
+	const rowH = LIST_ROW;
+	const selIdx = ship[indexKey];
 	const highlight = (y) => {
 		ctx.fillStyle = `rgba(80,180,255,${0.15 + Math.sin(gameTime * 4) * 0.05})`;
-		ctx.fillRect(leftCol - 4, y - rowH + 6, menuW - 40, rowH);
+		ctx.fillRect(leftCol - 4, y - 4 - rowH / 2, menuW - 40, rowH);
 	};
 	let y = menuY + 74;
 
 	const allSel = selIdx === 0;
 	if (allSel) highlight(y);
+	addRowZone(ctx, leftCol, y, menuW, rowH, ship, indexKey, 0);
 	ctx.fillStyle = textColor(allSel ? 0.95 : 0.7);
 	ctx.font = `bold 12px ${FONT_FAMILY}`;
 	ctx.fillText(`${allSel ? '\u25B6' : '\u25B8'} ${allLabel}`, leftCol, y);
@@ -832,12 +902,13 @@ function renderListSubMenu(ctx, panel, { title, subtitle, allLabel, allValue, ro
 	drawValue(allValue, y, allSel);
 	y += rowH + 4;
 	ctx.strokeStyle = 'rgba(80,180,255,0.15)';
-	ctx.beginPath(); ctx.moveTo(menuX + 20, y - 16); ctx.lineTo(menuX + menuW - 20, y - 16); ctx.stroke();
+	ctx.beginPath(); ctx.moveTo(menuX + 20, y - 6 - rowH / 2); ctx.lineTo(menuX + menuW - 20, y - 6 - rowH / 2); ctx.stroke();
 
 	ctx.font = `12px ${FONT_FAMILY}`;
 	rows.forEach((row, i) => {
 		const isSel = selIdx === i + 1;
 		if (isSel) highlight(y);
+		addRowZone(ctx, leftCol, y, menuW, rowH, ship, indexKey, i + 1);
 		row.drawIcon(leftCol + 20, y - 4, isSel ? 1 : 0.8);
 		ctx.fillStyle = textColor(isSel ? 0.95 : 0.7);
 		if (isSel) ctx.fillText('\u25B6', leftCol, y);
@@ -862,7 +933,7 @@ function rightText(ctx, { menuX, menuW }, dimAlpha) {
 function renderCategorySubMenu(ctx, panel, cat, ship, gameTime) {
 	const { menuX, menuY, menuW, menuH, leftCol } = panel;
 	drawSubMenuFrame(ctx, panel, cat.name, ship.interactStation.name);
-	drawMenuItems(ctx, cat.items, ship.subMenuIndex, leftCol, menuX, menuW, menuY + 72, gameTime);
+	drawMenuItems(ctx, cat.items, ship, 'subMenuIndex', leftCol, menuX, menuW, menuY + 72, gameTime);
 	drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, '[W/S] Select  [SPACE] Use  [TAB] Back');
 }
 
@@ -882,7 +953,8 @@ function renderCargoPickupSubMenu(ctx, panel, station, ship, gameTime) {
 				drawIcon: (x, y, alpha) => drawCargoBox(ctx, x, y, 14, alpha),
 			};
 		}),
-		selIdx: ship.cargoMenuIndex,
+		ship,
+		indexKey: 'cargoMenuIndex',
 		drawValue: draw,
 		footer: '[W/S] Select  [SPACE] Take  [TAB] Back',
 	}, gameTime);
@@ -900,7 +972,8 @@ function renderCollectScienceSubMenu(ctx, panel, station, ship, gameTime) {
 			value: `${formatAmount(entry.amount)} sci`,
 			drawIcon: (x, y, alpha) => drawFlask(ctx, x, y, 14, entry.planetColor, alpha),
 		})),
-		selIdx: ship.collectScienceMenuIndex,
+		ship,
+		indexKey: 'collectScienceMenuIndex',
 		drawValue: rightText(ctx, panel, 0.5),
 		footer: '[W/S] Select  [SPACE] Collect  [TAB] Back',
 	}, gameTime);
@@ -929,7 +1002,8 @@ function renderScienceGiveSubMenu(ctx, panel, station, ship, gameTime) {
 			value: yields[i],
 			drawIcon: (x, y, alpha) => drawFlask(ctx, x, y, 14, entry.planetColor, alpha),
 		})),
-		selIdx: ship.scienceMenuIndex,
+		ship,
+		indexKey: 'scienceMenuIndex',
 		drawValue: drawYield,
 		footer: '[W/S] Select  [SPACE] Give  [TAB] Back',
 	}, gameTime);

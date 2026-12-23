@@ -52,6 +52,7 @@ function freshShip() {
 		upgrades: { hull: 0, cargo: 0, mining: 0, fuel: 0, o2: 0, engine: 0, rcs: 0, autoflip: 0 },
 		autoFlipping: false, // true while auto-flip is actively rotating the ship
 		autoFlipTarget: null, // the heading auto flip aimed for last frame
+		steering: false, // true while dragging a rotation button turns the ship, and after until the turn has stopped
 		// Starship components
 		starshipComponents: { Structure: false, Collector: false, Engine: false, Shielding: false },
 		dockedWithRamjet: false, // true when the ramjet is attached to the ship
@@ -118,6 +119,13 @@ export function resetThrusters() {
 
 // Stations gathering from a planet or asteroid right now: [{ station, body, color }] — set in update(), read in draw()
 export const stationCollecting = [];
+
+// The station under the pointer, if clicking it would dock — set in update(), read in draw()
+export let hoveredStation = null;
+
+export function setHoveredStation(station) {
+	hoveredStation = station;
+}
 
 // Explosion particles
 export const explosionParts = [];

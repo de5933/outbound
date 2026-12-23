@@ -2,6 +2,7 @@ import {
 	ship, stationCollecting, thrusters, explosionParts, gameTime, menuOpen, godMode, setGodMode, idealRocketMode,
 	setIdealRocketMode, rotateWithShip, setRotateWithShip, smoothCamera, setSmoothCamera, uiScale, setUiScale,
 	fittedUiScale, resetShip, resetShipTo, setGameTime, universe, resetUniverse, interstellarSeedFor, zoom, setZoom,
+	hoveredStation,
 } from './state.js';
 import {
 	CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE, RESEARCH_DIST_SCALE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
@@ -16,7 +17,9 @@ import {
 } from './world.js';
 import { applyCamera, snapCamera, updateCamera, viewHalfExtent } from './camera.js';
 import { update, requestRespawn } from './update.js';
-import { clearJustPressed, consumeWheelDelta } from './input.js';
+import { clearJustPressed, consumeWheelDelta, consumePinch, tapKey, bindHoldButton } from './input.js';
+import { clearTapZones, isOverTapZone } from './tap-zones.js';
+import { renderWidget, widgetReach } from './flight-widget.js';
 import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName } from './saves.js';
 import { openMenu, openPanel, closeMenu, isMenuVisible, onPanelShow, setMenuStatus } from './menu.js';
 import { registerStationName, shipFuelMax, shipO2Max } from './objects/station.js';
@@ -28,7 +31,7 @@ import { renderStars, renderSpaceObjects, renderExplosion } from './render-world
 import {
 	renderMinimap, renderStationArrows, renderStatusBars,
 	renderGameOver, renderInteractPrompt, renderInteractMenu, renderHold,
-	renderScienceCounter, renderInventory, renderStationCoreHUD, renderLifeSupportWarning,
+	renderScienceCounter, renderInventory, renderStationCoreHUD, renderLifeSupportWarning, drawKeyHints,
 } from './render-hud.js';
 
 // --- DOM ---
@@ -38,6 +41,8 @@ const speedEl = document.getElementById('speed');
 const seedEl = document.getElementById('seed');
 const seedLabelEl = document.getElementById('seed-label');
 const hudEl = document.getElementById('hud');
+const pauseBtn = document.getElementById('pause-btn');
+const brakeBtn = document.getElementById('brake-btn'); // touch screens only
 const continueBtn = document.getElementById('continue-btn');
 const continueDetail = document.getElementById('continue-detail');
 const seedInput = document.getElementById('seed-input');
@@ -120,6 +125,8 @@ function enterGame(key, name) {
 	// A ?seed= or ?map= link has done its job once a game starts
 	history.replaceState(null, '', location.pathname);
 	hudEl.classList.remove('hidden');
+	pauseBtn.classList.remove('hidden');
+	brakeBtn.classList.remove('hidden');
 	updateHudLabel();
 	closeMenu();
 }
@@ -148,6 +155,7 @@ async function startNewGame() {
 		setGameTime(0);
 
 		const world = map === 'procedural' ? `Seed ${WORLD_SEED}` : mapLabel(map);
+		recentSaves = [];
 		enterGame(newSaveKey(), uniqueSaveName(world, saveTitle));
 		autosave();
 	} catch (e) {
@@ -179,6 +187,8 @@ function quitToMainMenu() {
 	saveKey = null;
 	resetShip();
 	hudEl.classList.add('hidden');
+	pauseBtn.classList.add('hidden');
+	brakeBtn.classList.add('hidden');
 	openMenu('main');
 }
 
@@ -257,6 +267,14 @@ seedInput.addEventListener('keyup', (e) => {
 resumeBtn.addEventListener('click', closeMenu);
 quitBtn.addEventListener('click', quitToMainMenu);
 
+bindHoldButton(brakeBtn, 'KeyZ');
+
+pauseBtn.addEventListener('click', () => {
+	tapKey('Escape');
+	// Drop focus so Space (main drive) doesn't click the button again
+	pauseBtn.blur();
+});
+
 saveBtn.addEventListener('click', () => {
 	const error = saveGame();
 	if (error) setMenuStatus('Save failed: ' + error, 'error');
@@ -309,8 +327,27 @@ uiScaleSelect.addEventListener('change', saveSettings);
 
 const AUTOSAVE_INTERVAL = 30000; // auto-save every 30 seconds
 
+// The current game's latest saves, oldest first: { gameTime, json, auto, tried }. The slot only holds the last one,
+// which may be from when the ship was already doomed. `tried` is set once Load on the death screen has used it.
+let recentSaves = [];
+const RECENT_SAVES_MAX = 10;
+
+/**
+ * Put the save to go back to after dying in the slot: the latest one, unless death followed too soon after it.
+ * A save the player made is always tried at least once.
+ */
+function rewindSave() {
+	const diedAt = gameTime - ship.deathTime;
+	const tooSoon = ({ gameTime, auto, tried }) => diedAt - gameTime < (tried ? 60 : auto ? 30 : 0);
+	while (recentSaves.length > 1 && tooSoon(recentSaves.at(-1))) recentSaves.pop();
+	const save = recentSaves.at(-1);
+	if (!save) return;
+	save.tried = true;
+	localStorage.setItem(saveKey, save.json);
+}
+
 /** Write the current game to its slot. Returns an error message, or null on success. */
-function saveGame() {
+function saveGame(auto = false) {
 	// nearStar is worked out again every frame
 	const { nearStar, ...savedUniverse } = universe;
 	const save = {
@@ -337,7 +374,10 @@ function saveGame() {
 	};
 
 	try {
-		localStorage.setItem(saveKey, JSON.stringify(save));
+		const json = JSON.stringify(save);
+		localStorage.setItem(saveKey, json);
+		recentSaves.push({ gameTime, json, auto, tried: false });
+		if (recentSaves.length > RECENT_SAVES_MAX) recentSaves.shift();
 		return null;
 	} catch (e) {
 		return e.message;
@@ -345,7 +385,7 @@ function saveGame() {
 }
 
 function autosave() {
-	autosaveNotice = saveGame() ? 'autosave failed' : 'saved';
+	autosaveNotice = saveGame(true) ? 'autosave failed' : 'saved';
 	autosaveNotifyTime = 2;
 }
 
@@ -405,6 +445,9 @@ async function loadGame(key) {
 			placeStarship(universe.starshipX || 0, universe.starshipY || 0, universe.starshipAngle || 0);
 		}
 
+		if (key !== saveKey) {
+			recentSaves = [{ gameTime: save.gameTime || 0, json: JSON.stringify(save), auto: true, tried: false }];
+		}
 		enterGame(key, saveTitle(save));
 		return null;
 	} catch (e) {
@@ -542,6 +585,8 @@ function draw() {
 	const cx = canvas.width / 2;
 	const cy = canvas.height / 2;
 	const z = zoom || 1;
+	const reach = widgetReach(canvas);
+	clearTapZones();
 
 	ctx.fillStyle = '#000';
 	ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -605,7 +650,7 @@ function draw() {
 					ctx.fillStyle = `rgba(180,220,255,${pulse})`;
 					ctx.font = `13px ${FONT_FAMILY}`;
 					ctx.textAlign = 'center';
-					ctx.fillText(`[F] Visit ${universe.nearStar.name}`, cx, cy - 50);
+					drawKeyHints(ctx, `[F] Visit ${universe.nearStar.name}`, cx, cy - reach - 14);
 					ctx.textAlign = 'start';
 				}
 			}
@@ -684,17 +729,17 @@ function draw() {
 		}
 
 		drawUi((canvas, cx, cy, ui) => {
-			renderScienceCounter(ctx, cx, cy, ship, gameTime, z / ui);
+			renderScienceCounter(ctx, cx, cy, ship, gameTime, z / ui, reach);
 
 			renderMinimap(ctx, canvas, visibleObjects, ship);
 			renderStationArrows(ctx, canvas, getSystemStations(), ship, z / ui);
 			renderStatusBars(ctx, canvas, ship);
 			renderLifeSupportWarning(ctx, canvas, ship, gameTime);
 			renderHold(ctx, canvas, ship, gameTime);
-			renderInteractPrompt(ctx, cx, cy, ship, gameTime);
+			renderInteractPrompt(ctx, cx, cy, ship, gameTime, reach);
 			renderInteractMenu(ctx, canvas, ship, gameTime);
 			renderInventory(ctx, canvas, ship, gameTime);
-			renderStationCoreHUD(ctx, canvas, ship, gameTime);
+			renderStationCoreHUD(ctx, canvas, ship, gameTime, reach);
 
 			// Show system label if not home
 			if (universe.currentSystemLabel && universe.currentSystemLabel !== 'Home') {
@@ -706,6 +751,8 @@ function draw() {
 			}
 		});
 	}
+
+	renderWidget(ctx, canvas);
 
 	// Debug: chunk borders
 	if (showChunkBorders) {
@@ -769,8 +816,6 @@ function syncGameOver() {
 		if (show) {
 			deathCauseEl.textContent = ship.deathCause;
 			deathStatus.textContent = '';
-			deathLoadBtn.disabled = !hasSave(saveKey);
-			deathLoadBtn.title = deathLoadBtn.disabled ? 'No save for this game' : '';
 		}
 	}
 	if (show) gameOverEl.style.opacity = Math.min(1, (ship.deathTime - 0.8) / 0.5);
@@ -786,7 +831,7 @@ function syncGameOver() {
 
 /** Select the next or previous game over button. */
 function moveDeathFocus(step) {
-	const buttons = [...deathButtons.querySelectorAll('button')].filter(b => !b.disabled);
+	const buttons = [...deathButtons.querySelectorAll('button')];
 	const i = buttons.indexOf(document.activeElement);
 	buttons[(i + step + buttons.length) % buttons.length].focus();
 }
@@ -815,15 +860,33 @@ window.addEventListener('keydown', (e) => {
 	if (!e.repeat) DEATH_KEYS[e.code]();
 }, true);
 
+// Browsers only make clicks from the first finger down, and that one may still be flying the ship
+for (const button of [deathRespawnBtn, deathLoadBtn]) {
+	button.addEventListener('pointerup', (e) => {
+		if (e.pointerType !== 'touch' || e.isPrimary) return;
+		if (ship.dead && button.contains(document.elementFromPoint(e.clientX, e.clientY))) button.click();
+	});
+}
+
 deathRespawnBtn.addEventListener('click', () => {
-	requestRespawn();
+	if (ship.dead) requestRespawn();
 	// Drop focus so Space (main drive) doesn't re-click the button
 	deathRespawnBtn.blur();
 });
 
 deathLoadBtn.addEventListener('click', async () => {
 	deathLoadBtn.blur();
-	if (busy) return;
+	if (busy || !ship.dead) return;
+	if (!hasSave(saveKey)) {
+		// Storage was full, or the save was deleted: offer the other games
+		openMenu('pause');
+		openPanel('load');
+		setMenuStatus('This game has no save.', 'warn');
+		return;
+	}
+	try {
+		rewindSave();
+	} catch (e) { /* storage is full or blocked: load what is in the slot */ }
 	const error = await loadGame(saveKey);
 	if (error) {
 		deathStatus.textContent = 'Load failed.';
@@ -841,6 +904,7 @@ function loop(now) {
 	if (!inGame) {
 		syncGameOver();
 		consumeWheelDelta();
+		consumePinch();
 		clearJustPressed();
 		drawTitleBackground(now);
 		return;
@@ -860,6 +924,7 @@ function loop(now) {
 	// update() asks for the pause menu on Escape
 	if (menuOpen && !isMenuVisible()) openMenu('pause');
 
+	canvas.style.cursor = hoveredStation || isOverTapZone() ? 'pointer' : '';
 	updateCamera(frameTime);
 	draw();
 }

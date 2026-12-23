@@ -12,6 +12,24 @@
         <div>Speed: <span id="speed">0.0</span> m/s</div>
         <div><span id="seed-label">Seed</span>: <span id="seed"></span></div>
     </div>
+    <button id="pause-btn" class="hidden" tabindex="-1" title="Menu (Esc)" aria-label="Menu">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
+    </button>
+    <div id="flight-widget" class="hidden">
+        <button id="thrust-btn" tabindex="-1" aria-label="Main drive">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5 12l7-7 7 7"/></svg>
+        </button>
+        <button id="turn-left-btn" tabindex="-1" aria-label="Rotate left">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5A9 9 0 0 0 8 18M3.5 13L8 18.5l5.5-4.5"/></svg>
+        </button>
+        <button id="turn-right-btn" tabindex="-1" aria-label="Rotate right">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5A9 9 0 0 1 16 18M20.5 13L16 18.5l-5.5-4.5"/></svg>
+        </button>
+        <button id="flip-btn" class="hidden" tabindex="-1" aria-label="Auto flip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V10a5 5 0 0 1 10 0v9M12.5 14.5L17 19l4.5-4.5"/></svg>
+        </button>
+    </div>
+    <button id="brake-btn" class="hidden" tabindex="-1">Brake</button>
     <div id="menu" class="hidden">
         <div class="menu-panel hidden" data-panel="splash">
             <h1 class="game-title">OUTBOUND</h1>
@@ -111,7 +129,18 @@
             <h1>HOW TO PLAY</h1>
             <div class="menu-divider"></div>
             <p class="help-text">Gather science near planets and minerals near asteroids and debris, or scoop up loose minerals drifting between planets. Give them to stations to level them up. Stations turn science into research, and the farther it has travelled, the more research it makes. Ease through asteroids and debris: hitting them at speed damages the hull. Dock to refuel and restock oxygen before you run out.</p>
-            <div class="controls-grid">
+            <div class="controls-grid for-touch">
+                <span class="key">TOUCH</span><span>RCS toward finger</span>
+                <span class="key">HOLD ARROW</span><span>Main Drive</span>
+                <span class="key">TAP SIDE BUTTON</span><span>Rotate</span>
+                <span class="key">DRAG SIDE BUTTON</span><span>Turn button to finger</span>
+                <span class="key">REAR BUTTON</span><span>Auto Flip (upgrade required)</span>
+                <span class="key">HOLD BRAKE</span><span>Kill All Velocity</span>
+                <span class="key">TAP STATION</span><span>Dock, when in range</span>
+                <span class="key">TAP HOLD</span><span>Inventory</span>
+                <span class="key">PINCH</span><span>Zoom In / Out</span>
+            </div>
+            <div class="controls-grid for-keyboard">
                 <span class="key">W A S D</span><span>RCS Thrusters</span>
                 <span class="key">Q / E</span><span>Rotate</span>
                 <span class="key">SPACE</span><span>Main Drive</span>
@@ -123,6 +152,11 @@
                 <span class="key">T</span><span>Inventory</span>
                 <span class="key">TAB</span><span>Back / Close</span>
                 <span class="key">ESC</span><span>Pause Menu</span>
+                <span class="key">CLICK</span><span>RCS toward pointer</span>
+                <span class="key">MIDDLE-CLICK</span><span>Kill All Velocity</span>
+                <span class="key">SHIP BUTTONS</span><span>Main Drive, Rotate, Auto Flip</span>
+                <span class="key">DRAG SIDE BUTTON</span><span>Turn button to pointer</span>
+                <span class="key">CLICK STATION</span><span>Dock, when in range</span>
             </div>
             <button class="menu-btn back-btn">Back</button>
         </div>

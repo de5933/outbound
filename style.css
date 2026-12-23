@@ -20,6 +20,9 @@
 }
 
 body {
+    /* Fixed, so nothing can stretch or scroll the page on phones */
+    position: fixed;
+    inset: 0;
     background: #000;
     overflow: hidden;
     font-family: 'Digiva', 'Courier New', monospace;
@@ -28,6 +31,11 @@ body {
 
 canvas {
     display: block;
+    /* Touches fly the ship instead of scrolling or zooming the page */
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
 
 #hud {
@@ -38,6 +46,153 @@ canvas {
     line-height: 1.6;
     color: rgb(180, 200, 220);
     text-shadow: 0 0 4px rgba(180, 200, 220, 0.4);
+    pointer-events: none;
+}
+
+/* Fits in the corner outside the round minimap. Above the game over screen, below the menu. */
+#pause-btn {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 32px;
+    height: 32px;
+    padding: 6px;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid rgba(80, 180, 255, 0.4);
+    color: rgb(180, 200, 220);
+    cursor: pointer;
+    touch-action: manipulation;
+    z-index: 6;
+}
+
+/* Only on touch screens, which have no Z key: see the end of this file */
+#brake-btn {
+    display: none;
+    position: absolute;
+    right: 12px;
+    bottom: 34px;
+    width: 64px;
+    height: 64px;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid rgba(80, 180, 255, 0.4);
+    border-radius: 50%;
+    color: rgb(180, 200, 220);
+    font-family: 'Digiva', 'Courier New', monospace;
+    font-size: 13px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    z-index: 4;
+}
+
+#brake-btn:active {
+    background: rgba(80, 180, 255, 0.3);
+    color: #fff;
+}
+
+/* Flight buttons around the ship. flight-widget.js sets the rotation, --radius and --size. */
+#flight-widget {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    z-index: 3;
+}
+
+#flight-widget.idle {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 1s; /* fades out, but comes back at once */
+}
+
+/* The ring */
+#flight-widget::before {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--radius));
+    border: 1px solid rgba(80, 180, 255, 0.2);
+    border-radius: 50%;
+    pointer-events: none;
+}
+
+#flight-widget button {
+    position: absolute;
+    left: calc(var(--size) / -2);
+    top: calc(var(--size) / -2);
+    width: var(--size);
+    height: var(--size);
+    padding: calc(var(--size) * 0.22);
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid rgba(80, 180, 255, 0.4);
+    border-radius: 50%;
+    color: rgb(180, 200, 220);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+#flight-widget.idle button {
+    pointer-events: none;
+}
+
+#thrust-btn {
+    transform: translateY(calc(-1 * var(--radius)));
+}
+
+#turn-left-btn {
+    transform: translateX(calc(-1 * var(--radius)));
+}
+
+#turn-right-btn {
+    transform: translateX(var(--radius));
+}
+
+#flip-btn {
+    transform: translateY(var(--radius));
+}
+
+#flight-widget svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+@media (hover: hover) {
+    #flight-widget button:hover {
+        border-color: rgba(80, 180, 255, 0.8);
+        color: #fff;
+    }
+}
+
+#flight-widget button.pressed {
+    background: rgba(80, 180, 255, 0.3);
+    border-color: rgba(80, 180, 255, 0.8);
+    color: #fff;
+}
+
+#pause-btn svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+}
+
+#pause-btn:hover {
+    background: rgba(80, 180, 255, 0.15);
+    border-color: rgba(80, 180, 255, 0.8);
+    color: #fff;
 }
 
 /* Digits vary in width: keep the unit after the speed from jittering */
@@ -49,6 +204,8 @@ canvas {
 
 /* --ui-scale is set from the UI Scale setting. Viewport units inside these need dividing by it. */
 #hud,
+#pause-btn,
+#brake-btn,
 .menu-panel,
 #menu-status,
 #game-over-panel,
@@ -64,7 +221,8 @@ canvas {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
+    overflow-y: auto;
     background: rgba(0, 0, 0, 0.7);
     z-index: 10;
 }
@@ -74,6 +232,10 @@ canvas {
 }
 
 #hud.hidden,
+#pause-btn.hidden,
+#brake-btn.hidden,
+#flight-widget.hidden,
+#flight-widget button.hidden,
 .menu-panel.hidden,
 #menu.hidden {
     display: none;
@@ -83,6 +245,8 @@ canvas {
     width: 360px;
     max-width: calc(100vw / var(--ui-scale, 1));
     max-height: calc((100vh - 60px) / var(--ui-scale, 1));
+    max-height: calc((100dvh - 60px) / var(--ui-scale, 1)); /* without the browser's address bar */
+    flex-shrink: 0;
     overflow-y: auto;
     padding: 28px 32px;
     background: rgba(10, 15, 30, 0.95);
@@ -110,9 +274,9 @@ canvas {
     cursor: pointer;
 }
 
-/* Wider than the panel it sits in */
+/* As wide as the window rather than the panel it sits in */
 .menu-panel h1.game-title {
-    margin: 0 -200px 36px;
+    margin: 0 calc(50% - 50vw / var(--ui-scale, 1)) 36px;
     font-size: clamp(32px, calc(8vw / var(--ui-scale, 1)), 64px);
     letter-spacing: 0.25em;
     text-indent: 0.25em;
@@ -525,4 +689,83 @@ canvas {
 .menu-hint {
     font-size: 11px;
     color: rgba(180, 200, 220, 0.5);
+}
+
+/* --- Phones and tablets --- */
+
+.for-touch {
+    display: none;
+}
+
+@media (pointer: coarse) {
+    .for-touch {
+        display: grid;
+    }
+
+    .for-keyboard {
+        display: none;
+    }
+
+    #brake-btn:not(.hidden) {
+        display: block;
+    }
+
+    /* iOS zooms the page in on fields with smaller text, and leaves it zoomed */
+    #seed-input,
+    #rename-input,
+    .menu-select {
+        font-size: 16px;
+    }
+}
+
+/* Phones held sideways */
+@media (max-height: 480px) {
+    .menu-panel {
+        padding: 14px 24px;
+        max-height: calc((100dvh - 34px) / var(--ui-scale, 1));
+    }
+
+    .menu-panel h1 {
+        margin-bottom: 8px;
+        font-size: 22px;
+    }
+
+    .menu-panel h1.game-title {
+        margin-bottom: 18px;
+        font-size: 36px;
+    }
+
+    .menu-divider {
+        margin-bottom: 12px;
+    }
+
+    .menu-section {
+        margin-bottom: 12px;
+    }
+
+    .menu-credit {
+        margin-top: 6px;
+    }
+
+    #menu-status {
+        margin-top: 4px;
+    }
+
+    .menu-panel[data-panel="main"]:not(.hidden),
+    .menu-panel[data-panel="pause"]:not(.hidden) {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        width: 480px;
+    }
+
+    .menu-panel[data-panel="main"] > :not(.menu-btn),
+    .menu-panel[data-panel="pause"] > :not(.menu-btn) {
+        grid-column: 1 / -1;
+    }
+
+    .menu-panel[data-panel="main"] > .menu-btn,
+    .menu-panel[data-panel="pause"] > .menu-btn {
+        margin: 0;
+    }
 }
