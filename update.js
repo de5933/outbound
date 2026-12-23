@@ -27,7 +27,7 @@ import {
 	getCurrentSystemLayout, getSystemSpawn, placeStarship, removeStarships, takeFromPickup,
 } from './world.js';
 import {
-	getStationMenuItems, executeMenuItem, getScienceEntries, giveScience, generateStation, generateStationCargo,
+	stationDockRange, getStationMenuItems, executeMenuItem, getScienceEntries, giveScience, generateStation, generateStationCargo,
 	shipMass, pickUpCargo, shipCargoFree, levelReqs, tryLevelUp, getUpgradeBonus, getStationScienceEntries,
 	collectStationScience, stationMaxDockSpeed, stationDrawSize, stationMineralCap, getHoldItems,
 	shipFuelMax, shipO2Max, shipMaxHp,
@@ -486,7 +486,8 @@ export function update(dt, canvas) {
 		if (obj.type !== 'station' && obj.type !== 'starship') continue;
 		const dist = Math.hypot(obj.x - ship.x, obj.y - ship.y);
 		const size = obj.type === 'station' ? stationDrawSize(obj) : obj.size;
-		if (dist < size + INTERACT_RANGE && dist < nearestDist) {
+		const dockRange = obj.type === 'station' ? stationDockRange(obj) : size + INTERACT_RANGE;
+		if (dist < dockRange && dist < nearestDist) {
 			nearestDist = dist;
 			ship.nearStation = obj;
 		}

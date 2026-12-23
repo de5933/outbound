@@ -1,5 +1,5 @@
-import { CLOUD_FIELD, CLOUD_PARALLAX, STAR_FIELD, TEXT_COLOR } from './constants.js';
-import { drawUpright } from './camera.js';
+import { FONT_FAMILY, STAR_FIELD } from './constants.js';
+import { drawOutlinedText, queueLabel } from './labels.js';
 import { shade } from './icons.js';
 import { stationCollecting } from './state.js';
 import { renderAsteroid } from './objects/asteroid.js';
@@ -8,34 +8,6 @@ import { renderStation } from './objects/station.js';
 import { renderDebris } from './objects/debris.js';
 import { renderStarship } from './objects/starship.js';
 import { renderMineralPickup } from './objects/pickup.js';
-
-export function renderNebulae(ctx, cx, cy, clouds, ship) {
-	const cloudHalf = CLOUD_FIELD / 2;
-	for (const cloud of clouds) {
-		const baseX =
-			((((cloud.x - ship.x * CLOUD_PARALLAX) % CLOUD_FIELD) + CLOUD_FIELD) %
-				CLOUD_FIELD) -
-			cloudHalf +
-			cx;
-		const baseY =
-			((((cloud.y - ship.y * CLOUD_PARALLAX) % CLOUD_FIELD) + CLOUD_FIELD) %
-				CLOUD_FIELD) -
-			cloudHalf +
-			cy;
-		for (const blob of cloud.blobs) {
-			const bx = baseX + blob.ox;
-			const by = baseY + blob.oy;
-			const grad = ctx.createRadialGradient(bx, by, 0, bx, by, blob.r);
-			grad.addColorStop(
-				0,
-				`rgba(${cloud.color[0]},${cloud.color[1]},${cloud.color[2]},${cloud.alpha})`,
-			);
-			grad.addColorStop(1, 'rgba(0,0,0,0)');
-			ctx.fillStyle = grad;
-			ctx.fillRect(bx - blob.r, by - blob.r, blob.r * 2, blob.r * 2);
-		}
-	}
-}
 
 export function renderStars(ctx, cx, cy, starLayers, ship) {
 	const half = STAR_FIELD / 2;
@@ -114,7 +86,7 @@ function renderObjects(ctx, cx, cy, objects, ship, gameTime) {
 		const sy = cy + (obj.y - ship.y);
 		if (obj.type === 'asteroid') renderAsteroid(ctx, sx, sy, obj, gameTime);
 		else if (obj.type === 'planet') renderPlanet(ctx, sx, sy, obj, ship);
-		else if (obj.type === 'station') renderStation(ctx, sx, sy, obj, gameTime);
+		else if (obj.type === 'station') renderStation(ctx, sx, sy, obj, ship, gameTime);
 		else if (obj.type === 'debris') renderDebris(ctx, sx, sy, obj, gameTime);
 		else if (obj.type === 'mineral-pickup') renderMineralPickup(ctx, sx, sy, obj, gameTime);
 		else if (obj.type === 'starship') renderStarship(ctx, sx, sy, obj, gameTime);
@@ -158,11 +130,11 @@ function renderInterstellarStar(ctx, sx, sy, obj, gameTime) {
 	}
 
 	// Name label
-	ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
-	ctx.font = '12px "Courier New", monospace';
-	ctx.textAlign = 'center';
-	drawUpright(ctx, sx, sy, r, () => ctx.fillText(obj.name, 0, -12));
-	ctx.textAlign = 'start';
+	queueLabel(sx, sy, r, (ctx) => {
+		ctx.font = `12px ${FONT_FAMILY}`;
+		ctx.textAlign = 'center';
+		drawOutlinedText(ctx, obj.name, 0, -12);
+	});
 }
 
 export function renderExplosion(ctx, cx, cy, explosionParts, ship, gameTime) {

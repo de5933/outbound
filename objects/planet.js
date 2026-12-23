@@ -1,6 +1,7 @@
-import { GRAVITY_RANGE_MULT } from '../constants.js';
-import { drawUpright } from '../camera.js';
+import { FONT_FAMILY, GRAVITY_RANGE_MULT } from '../constants.js';
+import { drawOutlinedText, queueLabel } from '../labels.js';
 import { drawFlask } from '../icons.js';
+import { drawRangeCircle } from './range-circle.js';
 
 const PLANET_PREFIXES = [
 	'Aether', 'Borea', 'Calyx', 'Draco', 'Elysia', 'Ferox', 'Glacis',
@@ -15,18 +16,11 @@ const PLANET_SUFFIXES = [
 ];
 
 export function renderPlanet(ctx, sx, sy, obj, ship) {
+	// Gravity range indicator
+	drawRangeCircle(ctx, sx, sy, obj, ship, obj.radius * GRAVITY_RANGE_MULT, obj.color1);
+
 	ctx.save();
 	ctx.translate(sx, sy);
-	// Gravity range indicator
-	const distToShip = Math.sqrt((obj.x - ship.x) ** 2 + (obj.y - ship.y) ** 2);
-	const inRange = distToShip < obj.radius * GRAVITY_RANGE_MULT;
-	ctx.strokeStyle = obj.color1;
-	ctx.globalAlpha = inRange ? 0.25 : 0.12;
-	ctx.lineWidth = 2;
-	ctx.beginPath();
-	ctx.arc(0, 0, obj.radius * GRAVITY_RANGE_MULT, 0, Math.PI * 2);
-	ctx.stroke();
-	ctx.globalAlpha = 1;
 	// Back half of rings (behind planet)
 	if (obj.rings) {
 		ctx.save();
@@ -80,26 +74,14 @@ export function renderPlanet(ctx, sx, sy, obj, ship) {
 
 	// Name label
 	if (obj.name) {
-		// Parse planet color for label tint
-		const cm = obj.color1.match(/(\d+),\s*(\d+),\s*(\d+)/);
-		if (cm) {
-			// Brighten the planet color so it's readable against dark space
-			const lr = Math.min(255, parseInt(cm[1]) + 60);
-			const lg = Math.min(255, parseInt(cm[2]) + 60);
-			const lb = Math.min(255, parseInt(cm[3]) + 60);
-			ctx.fillStyle = `rgba(${lr},${lg},${lb},0.7)`;
-		} else {
-			ctx.fillStyle = obj.color1;
-		}
-		ctx.font = '11px "Courier New", monospace';
-		ctx.textAlign = 'center';
-		drawUpright(ctx, sx, sy, obj.radius, () => {
-			ctx.fillText(obj.name, 0, -10);
+		queueLabel(sx, sy, obj.radius, (ctx) => {
+			ctx.font = `11px ${FONT_FAMILY}`;
+			ctx.textAlign = 'center';
+			drawOutlinedText(ctx, obj.name, 0, -10);
 			// Every planet gives science: a flask in its color sits left of the name
 			const iconSize = 12;
 			drawFlask(ctx, -ctx.measureText(obj.name).width / 2 - 4 - iconSize / 2, -14, iconSize, obj.color1, 0.85);
 		});
-		ctx.textAlign = 'start';
 	}
 }
 

@@ -3,7 +3,8 @@
 export const MINERAL_COLOR = 'rgb(230,150,50)';
 export const RESEARCH_COLOR = 'rgb(100,180,255)';
 const SCIENCE_COLOR = 'rgb(180,140,255)';
-const CARGO_COLOR = 'rgb(176,132,84)';
+export const CARGO_COLOR = 'rgb(176,132,84)';
+const CORE_COLOR = 'rgb(90,230,220)';
 const GLASS_COLOR = 'rgb(205,220,235)';
 
 /** Mix an rgb() color toward white (amount > 0) or black (amount < 0). */
@@ -116,5 +117,24 @@ export function drawCargoBox(ctx, x, y, size, alpha) {
 		ctx.fillRect(-0.09, -0.4, 0.18, 0.8);
 		ctx.strokeStyle = shade(CARGO_COLOR, 0.45);
 		ctx.strokeRect(-0.44, -0.4, 0.88, 0.8);
+	});
+}
+
+/** Station core: a glowing hub inside a ring, like the middle of a station. */
+export function drawStationCore(ctx, x, y, size, alpha) {
+	withIcon(ctx, x, y, size, alpha, () => {
+		ctx.strokeStyle = GLASS_COLOR;
+		ctx.beginPath();
+		ctx.arc(0, 0, 0.42, 0, Math.PI * 2);
+		for (let i = 0; i < 4; i++) {
+			const a = Math.PI / 4 + (i * Math.PI) / 2;
+			ctx.moveTo(Math.cos(a) * 0.2, Math.sin(a) * 0.2);
+			ctx.lineTo(Math.cos(a) * 0.42, Math.sin(a) * 0.42);
+		}
+		ctx.stroke();
+		ctx.fillStyle = CORE_COLOR;
+		ctx.beginPath();
+		ctx.arc(0, 0, 0.2, 0, Math.PI * 2);
+		ctx.fill();
 	});
 }

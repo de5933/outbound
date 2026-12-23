@@ -1,13 +1,16 @@
 import {
 	MINIMAP_SIZE, MINIMAP_PADDING, MINIMAP_RANGE,
 	HB_WIDTH, HB_HEIGHT,
-	TEXT_COLOR, SHIP_LENGTH,
+	HOLD_CELL_UNITS, HOLD_CELL_SIZE, HOLD_CELL_GAP, HOLD_COLUMNS,
+	FONT_FAMILY, TEXT_COLOR, SHIP_LENGTH,
 	STATION_ARROW_SIZE, STATION_ARROW_MARGIN, STATION_ARROW_FADE_DIST,
 	LIFE_SUPPORT_DRAIN, LIFE_SUPPORT_NO_FUEL_MULT, LIFE_SUPPORT_WARN, LIFE_SUPPORT_CRITICAL,
-	formatDistance,
+	formatAmount, formatDistance,
 } from './constants.js';
 import { cameraRotation, worldToScreenOffset } from './camera.js';
-import { drawAtom, drawCargoBox, drawFlask, drawGem, MINERAL_COLOR, RESEARCH_COLOR } from './icons.js';
+import {
+	drawAtom, drawCargoBox, drawFlask, drawGem, drawStationCore, CARGO_COLOR, MINERAL_COLOR, RESEARCH_COLOR,
+} from './icons.js';
 import { objectsNear } from './world.js';
 import { universe, godMode } from './state.js';
 import {
@@ -190,7 +193,7 @@ function renderStatusBar(ctx, canvas, fromBottom, ratio, color, label) {
 	ctx.strokeRect(x - 1, y - 1, HB_WIDTH + 2, HB_HEIGHT + 2);
 
 	ctx.fillStyle = textColor(0.5);
-	ctx.font = '9px "Courier New", monospace';
+	ctx.font = `9px ${FONT_FAMILY}`;
 	ctx.textAlign = 'right';
 	ctx.fillText(label, x - 5, y + HB_HEIGHT - 1);
 	ctx.textAlign = 'start';
@@ -228,76 +231,114 @@ export function renderLifeSupportWarning(ctx, canvas, ship, gameTime) {
 
 	const y = canvas.height - 82;
 	ctx.textAlign = 'center';
-	ctx.font = 'bold 13px "Courier New", monospace';
+	ctx.font = `bold 13px ${FONT_FAMILY}`;
 	ctx.fillStyle = critical ? `rgba(255,70,70,${0.6 + pulse * 0.4})` : `rgba(255,150,40,${0.6 + pulse * 0.3})`;
 	ctx.fillText(`${critical ? 'LIFE SUPPORT CRITICAL' : 'LOW LIFE SUPPORT'}  ${timeLeft}`, canvas.width / 2, y);
-	ctx.font = '11px "Courier New", monospace';
+	ctx.font = `11px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.7);
 	ctx.fillText(noFuel ? 'Out of fuel: O\u2082 is draining fast' : 'Dock at a station to restock O\u2082', canvas.width / 2, y - 16);
 	ctx.textAlign = 'start';
 }
 
-export function renderScienceIndicator(ctx, canvas, ship, visibleObjects, gameTime) {
-	if (ship.dead) return;
-	const entries = Object.entries(ship.science).filter(([, e]) => e.amount > 0);
-	const hasMinerals = ship.minerals >= 1;
-	const hasCargo = ship.cargo.length > 0;
-	const hasAnything = entries.length || hasMinerals || hasCargo;
-	if (!hasAnything) return;
+/**
+ * What each cell of the hold grid contains: minerals first, then cargo, as [{ minerals, cargo }] in units.
+ * Cargo starts in a cell of its own, unless there's only room if it shares the last mineral cell.
+ */
+function holdCells(ship) {
+	const cells = Array.from({ length: Math.ceil(shipCargoCapacity(ship) / HOLD_CELL_UNITS) }, () => ({ minerals: 0, cargo: 0 }));
+	const minerals = Math.floor(ship.minerals);
+	const cargo = shipCargoUsed(ship) - minerals;
+	const fill = (type, amount, start) => {
+		for (let i = start; amount > 0 && i < cells.length; i++) {
+			const units = Math.min(amount, HOLD_CELL_UNITS - cells[i].minerals);
+			cells[i][type] = units;
+			amount -= units;
+		}
+	};
+	fill('minerals', minerals, 0);
+	const ownCell = Math.ceil(minerals / HOLD_CELL_UNITS);
+	const fits = ownCell + Math.ceil(cargo / HOLD_CELL_UNITS) <= cells.length;
+	fill('cargo', cargo, fits ? ownCell : Math.floor(minerals / HOLD_CELL_UNITS));
+	return cells;
+}
 
+/** One cell of the hold grid: the background fills up with the amount, under an icon of what's inside. */
+function drawHoldCell(ctx, x, y, cell, mineralAlpha) {
+	const size = HOLD_CELL_SIZE;
+	ctx.fillStyle = 'rgba(10,15,30,0.6)';
+	ctx.fillRect(x, y, size, size);
+
+	const mineralH = (cell.minerals / HOLD_CELL_UNITS) * size;
+	const cargoH = (cell.cargo / HOLD_CELL_UNITS) * size;
+	ctx.globalAlpha = 0.35;
+	ctx.fillStyle = MINERAL_COLOR;
+	ctx.fillRect(x, y + size - mineralH, size, mineralH);
+	ctx.fillStyle = CARGO_COLOR;
+	ctx.fillRect(x, y + size - mineralH - cargoH, size, cargoH);
+	ctx.globalAlpha = 1;
+
+	ctx.strokeStyle = textColor(cell.minerals || cell.cargo ? 0.5 : 0.25);
+	ctx.lineWidth = 1;
+	ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+
+	const mid = size / 2;
+	if (cell.minerals && cell.cargo) {
+		drawCargoBox(ctx, x + mid - 3.5, y + mid - 3.5, 8, 0.9);
+		drawGem(ctx, x + mid + 3.5, y + mid + 3.5, 8, MINERAL_COLOR, mineralAlpha);
+	} else if (cell.minerals) {
+		drawGem(ctx, x + mid, y + mid, 12, MINERAL_COLOR, mineralAlpha);
+	} else if (cell.cargo) {
+		drawCargoBox(ctx, x + mid, y + mid, 11, 0.9);
+	}
+}
+
+/** What the ship carries, in the lower left. From the bottom up: the hold as a grid, a station core, then science. */
+export function renderHold(ctx, canvas, ship, gameTime) {
+	if (ship.dead) return;
 	const x = 16;
 	const lineH = 22;
+	const pitch = HOLD_CELL_SIZE + HOLD_CELL_GAP;
+	const pulse = 0.85 + Math.sin(gameTime * 3) * 0.15; // for what's being gathered right now
 
-	// Count lines: hold header + science header + science entries + minerals + cargo entries
-	let totalLines = 1; // cargo hold line
-	if (entries.length) totalLines += 1 + entries.length;
-	if (hasMinerals) totalLines += 1;
-	if (hasCargo) totalLines += ship.cargo.length;
-	let y = canvas.height - 24 - totalLines * lineH;
+	// Sit level with the status bars, or above them if the window is too narrow for both
+	const barsLeft = (canvas.width - HB_WIDTH) / 2 - 40; // with their labels
+	const bottom = canvas.height - (x + HOLD_COLUMNS * pitch > barsLeft ? 88 : 24);
 
-	ctx.font = 'bold 13px "Courier New", monospace';
+	const cells = holdCells(ship);
+	const gridY = bottom - Math.ceil(cells.length / HOLD_COLUMNS) * pitch + HOLD_CELL_GAP;
+	cells.forEach((cell, i) => {
+		const column = i % HOLD_COLUMNS;
+		const row = Math.floor(i / HOLD_COLUMNS);
+		drawHoldCell(ctx, x + column * pitch, gridY + row * pitch, cell, ship.gatheringMinerals ? pulse : 0.9);
+	});
+
+	let y = gridY - 8;
+	ctx.font = `bold 13px ${FONT_FAMILY}`;
 	ctx.textAlign = 'left';
-
-	// Cargo hold capacity
 	const used = shipCargoUsed(ship);
-	const pct = used / shipCargoCapacity(ship);
-	ctx.fillStyle = pct > 0.9 ? 'rgba(255,100,100,0.9)' : textColor(0.9);
-	ctx.fillText(`Hold ${Math.floor(used)}/${shipCargoCapacity(ship)}`, x, y);
-	y += lineH;
+	const capacity = shipCargoCapacity(ship);
+	ctx.fillStyle = used / capacity > 0.9 ? 'rgba(255,100,100,0.9)' : textColor(0.9);
+	ctx.fillText(`Hold ${used}/${capacity}`, x, y);
+	y -= lineH;
 
-	// Science section
-	if (entries.length) {
-		ctx.fillStyle = textColor(0.8);
-		ctx.fillText('Science', x, y);
-		y += lineH;
-
-		for (const [key, entry] of entries) {
-			const active = ship.gatheringScience && ship.gatheringScience.includes(key);
-			const alpha = active ? 0.85 + Math.sin(gameTime * 3) * 0.15 : 0.8;
-			drawFlask(ctx, x + 8, y - 4, 16, entry.planetColor, alpha);
-			ctx.fillStyle = textColor(alpha);
-			ctx.fillText(`${entry.planetName}  ${Math.floor(entry.amount)}`, x + 22, y);
-			y += lineH;
-		}
+	if (ship.hasStationCore) {
+		drawStationCore(ctx, x + 8, y - 4, 16, 0.95);
+		ctx.fillStyle = textColor(0.9);
+		ctx.fillText('Station Core', x + 22, y);
+		y -= lineH;
 	}
 
-	// Minerals section
-	if (hasMinerals) {
-		const minAlpha = ship.gatheringMinerals ? 0.85 + Math.sin(gameTime * 3) * 0.15 : 0.8;
-		drawGem(ctx, x + 8, y - 4, 16, MINERAL_COLOR, minAlpha);
-		ctx.fillStyle = `rgba(220,160,60,${minAlpha})`;
-		ctx.fillText(`Minerals  ${Math.floor(ship.minerals)}`, x + 22, y);
+	const entries = Object.entries(ship.science).filter(([, e]) => e.amount > 0);
+	if (!entries.length) return;
+	y -= (entries.length - 1) * lineH;
+	ctx.fillStyle = textColor(0.8);
+	ctx.fillText('Science', x, y - lineH);
+	for (const [key, entry] of entries) {
+		const alpha = ship.gatheringScience?.includes(key) ? pulse : 0.8;
+		drawFlask(ctx, x + 8, y - 4, 16, entry.planetColor, alpha);
+		ctx.fillStyle = textColor(alpha);
+		ctx.fillText(`${entry.planetName}  ${formatAmount(entry.amount)}`, x + 22, y);
 		y += lineH;
-	}
-
-	// Cargo section
-	if (hasCargo) {
-		for (const c of ship.cargo) {
-			drawCargoBox(ctx, x + 8, y - 4, 16, 0.8);
-			ctx.fillStyle = textColor(0.8);
-			ctx.fillText(`${lookupStationName(c.destId, c.destName)}  ${Math.floor(c.amount)}`, x + 22, y);
-			y += lineH;
-		}
 	}
 }
 
@@ -310,7 +351,7 @@ export function renderScienceCounter(ctx, cx, cy, ship, gameTime, zoom) {
 	ctx.save();
 	const lineHeight = 24;
 	const iconSize = 16;
-	ctx.font = 'bold 18px "Courier New", monospace';
+	ctx.font = `bold 18px ${FONT_FAMILY}`;
 	ctx.textAlign = 'center';
 	// Text stays centered on the ship; each icon hangs off its line's left edge, so a long
 	// planet name pushes the icon out instead of running into it
@@ -327,7 +368,7 @@ export function renderScienceCounter(ctx, cx, cy, ship, gameTime, zoom) {
 		for (const pKey of ship.gatheringScience) {
 			const entry = ship.science[pKey];
 			if (!entry) continue;
-			const text = `${entry.planetName} Science ${Math.floor(entry.amount)}`;
+			const text = `${entry.planetName} Science ${formatAmount(entry.amount)}`;
 			drawFlask(ctx, iconXFor(text), y - 6, iconSize, entry.planetColor, pulse);
 			ctx.fillStyle = textColor(pulse);
 			ctx.fillText(text, cx, y);
@@ -362,7 +403,7 @@ export function renderScienceCounter(ctx, cx, cy, ship, gameTime, zoom) {
 		ctx.strokeRect(barX, y, barW, barH);
 
 		// Label
-		ctx.font = '10px "Courier New", monospace';
+		ctx.font = `10px ${FONT_FAMILY}`;
 		ctx.fillStyle = textColor(barPulse);
 		ctx.fillText(`${Math.floor(used)}/${shipCargoCapacity(ship)}`, cx, y + barH + 12);
 
@@ -391,7 +432,7 @@ export function renderInteractPrompt(ctx, cx, cy, ship, gameTime) {
 	// Show "Press F to interact" near ship
 	const pulse = 0.6 + Math.sin(gameTime * 4) * 0.2;
 	ctx.fillStyle = textColor(pulse);
-	ctx.font = '13px "Courier New", monospace';
+	ctx.font = `13px ${FONT_FAMILY}`;
 	ctx.textAlign = 'center';
 	if (ship.nearStation.type === 'starship') {
 		ctx.fillText(ship.dockedWithRamjet ? '[F] Detach Ramjet' : '[F] Attach Ramjet', cx, cy - 50);
@@ -423,7 +464,7 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 
 	// Title
 	ctx.fillStyle = textColor(1);
-	ctx.font = 'bold 18px "Courier New", monospace';
+	ctx.font = `bold 18px ${FONT_FAMILY}`;
 	ctx.textAlign = 'center';
 	ctx.fillText('Inventory', menuX + menuW / 2, menuY + 30);
 	ctx.textAlign = 'left';
@@ -432,19 +473,19 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 	let y = menuY + 56;
 
 	// --- Science section ---
-	ctx.font = 'bold 13px "Courier New", monospace';
+	ctx.font = `bold 13px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.6);
 	ctx.fillText('Science', leftCol, y);
 	y += 20;
 
-	ctx.font = '12px "Courier New", monospace';
+	ctx.font = `12px ${FONT_FAMILY}`;
 	if (sciEntries.length) {
 		for (const entry of sciEntries) {
 			drawFlask(ctx, leftCol + 20, y - 4, 14, entry.planetColor, 0.9);
 			ctx.fillStyle = textColor(0.8);
 			ctx.fillText(`${entry.planetName}`, leftCol + 34, y);
 			ctx.textAlign = 'right';
-			ctx.fillText(`${Math.floor(entry.amount)}`, menuX + menuW - 24, y);
+			ctx.fillText(`${formatAmount(entry.amount)}`, menuX + menuW - 24, y);
 			ctx.textAlign = 'left';
 			y += 20;
 		}
@@ -462,12 +503,12 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 
 	// --- Hold section ---
 	const used = shipCargoUsed(ship);
-	ctx.font = 'bold 13px "Courier New", monospace';
+	ctx.font = `bold 13px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.6);
 	ctx.fillText(`Hold (${Math.floor(used)}/${shipCargoCapacity(ship)})`, leftCol, y);
 	y += 20;
 
-	ctx.font = '12px "Courier New", monospace';
+	ctx.font = `12px ${FONT_FAMILY}`;
 	if (holdItems.length) {
 		for (let i = 0; i < holdItems.length; i++) {
 			const item = holdItems[i];
@@ -520,10 +561,10 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 		ctx.strokeRect(dlgX, dlgY, dlgW, dlgH);
 
 		ctx.fillStyle = textColor(0.95);
-		ctx.font = 'bold 12px "Courier New", monospace';
+		ctx.font = `bold 12px ${FONT_FAMILY}`;
 		ctx.textAlign = 'center';
 		ctx.fillText('Deploy Station Core here?', dlgX + dlgW / 2, dlgY + 22);
-		ctx.font = '11px "Courier New", monospace';
+		ctx.font = `11px ${FONT_FAMILY}`;
 		const pulse = 0.7 + Math.sin(gameTime * 4) * 0.2;
 		ctx.fillStyle = textColor(pulse);
 		ctx.fillText('[Y] Confirm   [N] Cancel', dlgX + dlgW / 2, dlgY + 44);
@@ -551,7 +592,7 @@ export function renderStationCoreHUD(ctx, canvas, ship, gameTime) {
 	// Deploy message (success/failure feedback)
 	if (ship.deployMessage && ship.deployMessageTime > 0) {
 		const alpha = Math.min(1, ship.deployMessageTime);
-		ctx.font = 'bold 16px "Courier New", monospace';
+		ctx.font = `bold 16px ${FONT_FAMILY}`;
 		ctx.textAlign = 'center';
 		ctx.fillStyle = textColor(alpha);
 		ctx.fillText(ship.deployMessage, canvas.width / 2, canvas.height / 2 - 100);
@@ -562,7 +603,7 @@ export function renderStationCoreHUD(ctx, canvas, ship, gameTime) {
 /** The pulsing line of key hints at the bottom of a menu panel. */
 function drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, text) {
 	ctx.fillStyle = textColor(0.5 + Math.sin(gameTime * 3) * 0.2);
-	ctx.font = '13px "Courier New", monospace';
+	ctx.font = `13px ${FONT_FAMILY}`;
 	ctx.textAlign = 'center';
 	ctx.fillText(text, menuX + menuW / 2, menuY + menuH - 18);
 	ctx.textAlign = 'start';
@@ -589,8 +630,9 @@ function drawMenuPanel(ctx, canvas, menuX, menuY, menuW, menuH) {
 /** Helper: render a list of menu items with selection highlight and number keys. */
 function drawMenuItems(ctx, items, selectedIndex, leftCol, menuX, menuW, startY, gameTime) {
 	let y = startY;
+	const nameCol = leftCol + 22; // clear of the numbers
 	let selectableNum = 0; // counter for selectable items (1-based display)
-	ctx.font = '12px "Courier New", monospace';
+	ctx.font = `12px ${FONT_FAMILY}`;
 	for (let i = 0; i < items.length; i++) {
 		const item = items[i];
 		const isSel = i === selectedIndex;
@@ -601,21 +643,22 @@ function drawMenuItems(ctx, items, selectedIndex, leftCol, menuX, menuW, startY,
 			ctx.fillStyle = `rgba(80,180,255,${pulse})`;
 			ctx.fillRect(leftCol - 4, y - 12, menuW - 40, 16);
 			ctx.fillStyle = textColor(0.95);
-			ctx.fillText(`${numLabel}. ${item.name}`, leftCol, y);
+			ctx.fillText(`${numLabel}.`, leftCol, y);
+			ctx.fillText(item.name, nameCol, y);
 			if (item.status && !item.isCategory) { ctx.fillStyle = textColor(0.9); ctx.textAlign = 'right'; ctx.fillText(item.status, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
 		} else if (item.selectable) {
 			ctx.fillStyle = textColor(0.5);
 			ctx.fillText(`${numLabel}.`, leftCol, y);
 			ctx.fillStyle = textColor(0.7);
-			ctx.fillText(`   ${item.name}`, leftCol, y);
+			ctx.fillText(item.name, nameCol, y);
 			if (item.status && !item.isCategory) { ctx.fillStyle = textColor(0.5); ctx.textAlign = 'right'; ctx.fillText(item.status, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
 		} else if (item.active) {
 			ctx.fillStyle = textColor(0.8);
-			ctx.fillText(`   ${item.name}`, leftCol, y);
+			ctx.fillText(item.name, nameCol, y);
 			if (item.status) { ctx.fillStyle = textColor(0.5); ctx.textAlign = 'right'; ctx.fillText(item.status, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
 		} else {
 			ctx.fillStyle = textColor(0.3);
-			ctx.fillText(`   ${item.name}`, leftCol, y);
+			ctx.fillText(item.name, nameCol, y);
 			if (item.status) { ctx.textAlign = 'right'; ctx.fillStyle = textColor(0.25); ctx.fillText(`\u{1F512} ${item.status}`, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
 		}
 
@@ -671,12 +714,12 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 
 	// Station name header
 	ctx.fillStyle = textColor(1);
-	ctx.font = 'bold 18px "Courier New", monospace';
+	ctx.font = `bold 18px ${FONT_FAMILY}`;
 	ctx.textAlign = 'center';
 	ctx.fillText(station.name, menuX + menuW / 2, menuY + 30);
 
 	// Level badge
-	ctx.font = '12px "Courier New", monospace';
+	ctx.font = `12px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.9);
 	ctx.fillText(`Level ${level}`, menuX + menuW / 2, menuY + 48);
 
@@ -700,12 +743,12 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 		ctx.strokeStyle = 'rgba(220,160,60,0.4)'; ctx.lineWidth = 1; ctx.strokeRect(barX, minBarY, barW, barH);
 		drawAtom(ctx, barX - 12, resBarY + barH / 2, 15, RESEARCH_COLOR, 0.95);
 		drawGem(ctx, barX - 12, minBarY + barH / 2, 14, MINERAL_COLOR, 0.95);
-		ctx.fillStyle = textColor(0.6); ctx.font = '9px "Courier New", monospace'; ctx.textAlign = 'right';
+		ctx.fillStyle = textColor(0.6); ctx.font = `9px ${FONT_FAMILY}`; ctx.textAlign = 'right';
 		ctx.fillText(`${Math.floor(station.storedResearch)}/${resNeeded}`, barX + barW, resBarY - 2);
 		ctx.fillText(`${Math.floor(station.storedMinerals)}/${minNeeded}`, barX + barW, minBarY - 2);
 		ctx.textAlign = 'left';
 	} else {
-		ctx.fillStyle = textColor(0.5); ctx.font = '9px "Courier New", monospace';
+		ctx.fillStyle = textColor(0.5); ctx.font = `9px ${FONT_FAMILY}`;
 		ctx.textAlign = 'center'; ctx.fillText('Max Level', menuX + menuW / 2, menuY + 64); ctx.textAlign = 'left';
 	}
 
@@ -715,7 +758,7 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 
 	// Population
 	let y = menuY + 106;
-	ctx.font = '13px "Courier New", monospace';
+	ctx.font = `13px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.7);
 	ctx.fillText(`POP:    ${stationPopulation(station).toLocaleString()}`, leftCol, y);
 	y += 16;
@@ -754,10 +797,10 @@ function drawSubMenuFrame(ctx, { menuX, menuY, menuW, menuH }, title, subtitle) 
 	ctx.strokeRect(menuX, menuY, menuW, menuH);
 
 	ctx.fillStyle = textColor(1);
-	ctx.font = 'bold 16px "Courier New", monospace';
+	ctx.font = `bold 16px ${FONT_FAMILY}`;
 	ctx.textAlign = 'center';
 	ctx.fillText(title, menuX + menuW / 2, menuY + 30);
-	ctx.font = '11px "Courier New", monospace';
+	ctx.font = `11px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.6);
 	ctx.fillText(subtitle, menuX + menuW / 2, menuY + 46);
 	ctx.textAlign = 'left';
@@ -783,15 +826,15 @@ function renderListSubMenu(ctx, panel, { title, subtitle, allLabel, allValue, ro
 	const allSel = selIdx === 0;
 	if (allSel) highlight(y);
 	ctx.fillStyle = textColor(allSel ? 0.95 : 0.7);
-	ctx.font = 'bold 12px "Courier New", monospace';
+	ctx.font = `bold 12px ${FONT_FAMILY}`;
 	ctx.fillText(`${allSel ? '\u25B6' : '\u25B8'} ${allLabel}`, leftCol, y);
-	ctx.font = '11px "Courier New", monospace';
+	ctx.font = `11px ${FONT_FAMILY}`;
 	drawValue(allValue, y, allSel);
 	y += rowH + 4;
 	ctx.strokeStyle = 'rgba(80,180,255,0.15)';
 	ctx.beginPath(); ctx.moveTo(menuX + 20, y - 16); ctx.lineTo(menuX + menuW - 20, y - 16); ctx.stroke();
 
-	ctx.font = '12px "Courier New", monospace';
+	ctx.font = `12px ${FONT_FAMILY}`;
 	rows.forEach((row, i) => {
 		const isSel = selIdx === i + 1;
 		if (isSel) highlight(y);
@@ -851,10 +894,10 @@ function renderCollectScienceSubMenu(ctx, panel, station, ship, gameTime) {
 		title: 'Collect Science',
 		subtitle: `from ${station.name}`,
 		allLabel: 'Collect All',
-		allValue: `${entries.reduce((sum, e) => sum + Math.floor(e.entry.amount), 0)} sci`,
+		allValue: `${formatAmount(entries.reduce((sum, e) => sum + Math.floor(e.entry.amount), 0))} sci`,
 		rows: entries.map(({ entry }) => ({
 			label: entry.planetName,
-			value: `${Math.floor(entry.amount)} sci`,
+			value: `${formatAmount(entry.amount)} sci`,
 			drawIcon: (x, y, alpha) => drawFlask(ctx, x, y, 14, entry.planetColor, alpha),
 		})),
 		selIdx: ship.collectScienceMenuIndex,
@@ -872,7 +915,7 @@ function renderScienceGiveSubMenu(ctx, panel, station, ship, gameTime) {
 		drawAtom(ctx, right - 6, y - 4, 13, RESEARCH_COLOR, isSel ? 1 : 0.8);
 		ctx.textAlign = 'right';
 		ctx.fillStyle = textColor(isSel ? 0.9 : 0.6);
-		ctx.fillText(`${Math.floor(amount)} sci \u2192 ${Math.floor(research)}`, right - 16, y);
+		ctx.fillText(`${formatAmount(amount)} sci \u2192 ${formatAmount(research)}`, right - 16, y);
 		ctx.textAlign = 'left';
 	};
 	const yields = entries.map(({ entry }) => [entry.amount, entry.amount * researchPerScience(station, entry)]);

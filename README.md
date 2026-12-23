@@ -27,3 +27,9 @@ $env:PORT = 8080; node server.js
 ```
 
 Controls are listed in-game under How to Play, in the main menu and the pause menu (`Esc`).
+
+## Credits
+
+Milky Way image: [ESO/S. Brunier](https://www.eso.org/public/images/eso0932a/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cropped, darkened and resized.
+
+The other galaxies in `images/` are rendered by `tools/render-galaxies.py`.

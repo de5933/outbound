@@ -1,5 +1,5 @@
 import {
-	STATION_LEVEL_REQS, STATION_VOLUNTEER_AMOUNT, STATION_CORE_MIN_LEVEL, TEXT_COLOR,
+	STATION_LEVEL_REQS, STATION_VOLUNTEER_AMOUNT, STATION_CORE_MIN_LEVEL, FONT_FAMILY, INTERACT_RANGE,
 	FUEL_MAX, LIFE_SUPPORT_MAX,
 	CARGO_CAPACITY, CARGO_BASE_PER_DEST, CARGO_LEVEL_MULT,
 	CARGO_MAX_DESTS_BASE, CARGO_MAX_DESTS_PER_LV,
@@ -13,8 +13,9 @@ import {
 	SHIP_DRY_MASS, FUEL_MASS, CARGO_MASS, RAMJET_MASS, SHIP_MAX_HP,
 } from '../constants.js';
 import { universe } from '../state.js';
-import { drawUpright } from '../camera.js';
-import { drawAtom, drawGem, MINERAL_COLOR, RESEARCH_COLOR } from '../icons.js';
+import { drawOutlinedText, drawPie, queueLabel } from '../labels.js';
+import { drawAtom, drawGem, shade, MINERAL_COLOR, RESEARCH_COLOR } from '../icons.js';
+import { drawRangeCircle } from './range-circle.js';
 
 // Loaded before any station is generated, so every station gets a real name
 const STATION_PREFIXES = await fetch('station-prefixes.json')
@@ -28,6 +29,10 @@ const DESIGNATORS = [
 	'Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta',
 	'Iota', 'Kappa', 'Lambda', 'Sigma', 'Tau', 'Omega', 'Rho', 'Phi',
 ];
+
+const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+const LEVEL_COLOR = 'rgb(90,230,110)';
+const PIE_EMPTY_COLOR = 'rgb(20,25,33)';
 
 /** Get the research and minerals required to reach the next level. Returns [research, minerals] or null if max. */
 export function levelReqs(level) {
@@ -675,9 +680,17 @@ export function stationDrawSize(station) {
 	return station.baseSize * (1 + ((station.level || 1) - 1) * 0.08);
 }
 
-export function renderStation(ctx, sx, sy, obj, gameTime) {
+/** How close to a station's center the ship has to be to dock. */
+export function stationDockRange(station) {
+	return stationDrawSize(station) + INTERACT_RANGE;
+}
+
+export function renderStation(ctx, sx, sy, obj, ship, gameTime) {
 	const level = obj.level || 1;
 	const effectiveSize = stationDrawSize(obj);
+
+	// Docking range indicator
+	drawRangeCircle(ctx, sx, sy, obj, ship, stationDockRange(obj), '#fff');
 
 	const brightnessBoost = Math.min(60, (level - 1) * 12);
 	const r = Math.min(255, obj.baseColor[0] + brightnessBoost);
@@ -875,42 +888,40 @@ export function renderStation(ctx, sx, sy, obj, gameTime) {
 
 	ctx.restore();
 
-	// Name label + level badge, then level-up progress. Kept upright and zoom-independent, with the station's top edge at the origin.
-	drawUpright(ctx, sx, sy, effectiveSize, () => {
-		ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
-		ctx.font = '11px "Courier New", monospace';
-		ctx.textAlign = 'center';
-		const label = level > 1 ? `${obj.name} [Lv${level}]` : obj.name;
-		ctx.fillText(label, 0, -15);
+	// Kept upright and zoom-independent, with the station's top edge at the origin.
+	queueLabel(sx, sy, effectiveSize, (ctx) => drawStationLabel(ctx, obj));
+}
 
-		// Level-up progress: research on the left, minerals on the right. Filled steps are icons, empty ones dots.
-		const reqs = levelReqs(level);
-		if (reqs) {
-			const [resNeeded, minNeeded] = reqs;
-			const pipCount = 5;
-			const pipSpacing = 11;
-			const groupGap = 7;
-			const pipY = -5;
-			const drawPips = (startX, progress, drawIcon, color) => {
-				for (let p = 0; p < pipCount; p++) {
-					const x = startX + p * pipSpacing;
-					if (p / pipCount < progress) {
-						drawIcon(ctx, x, pipY, 10, color, 0.9);
-					} else {
-						ctx.fillStyle = 'rgba(120,140,160,0.7)';
-						ctx.beginPath();
-						ctx.arc(x, pipY, 1.5, 0, Math.PI * 2);
-						ctx.fill();
-					}
-				}
-			};
-			const innerX = (pipSpacing + groupGap) / 2; // from the center to the nearest pip of each group
-			drawPips(-innerX - (pipCount - 1) * pipSpacing, obj.storedResearch / resNeeded, drawAtom, RESEARCH_COLOR);
-			drawPips(innerX, obj.storedMinerals / minNeeded, drawGem, MINERAL_COLOR);
-		}
+/** One line: level on the left, name centered over the station, level-up progress on the right. */
+function drawStationLabel(ctx, obj) {
+	const { level } = obj;
+	const textY = -10;
+	const gap = 6;
 
-		ctx.textAlign = 'start';
-	});
+	ctx.font = `11px ${FONT_FAMILY}`;
+	ctx.textAlign = 'center';
+	const nameHalf = ctx.measureText(obj.name).width / 2;
+	drawOutlinedText(ctx, obj.name, 0, textY);
+
+	if (level > 1) {
+		ctx.font = `bold 12px ${FONT_FAMILY}`;
+		ctx.textAlign = 'right';
+		drawOutlinedText(ctx, ROMAN_NUMERALS[level - 1], -nameHalf - gap, textY, LEVEL_COLOR);
+	}
+
+	// Research, then minerals, each an icon over a pie chart
+	const reqs = levelReqs(level);
+	if (!reqs) return;
+	const [resNeeded, minNeeded] = reqs;
+	const pieRadius = 10;
+	const pieY = textY - 4; // the middle of the text
+	const firstX = nameHalf + gap + pieRadius;
+	const drawProgress = (x, progress, drawIcon, color) => {
+		drawPie(ctx, x, pieY, pieRadius, progress, shade(color, -0.4), PIE_EMPTY_COLOR);
+		drawIcon(ctx, x, pieY, 12, color, 1);
+	};
+	drawProgress(firstX, obj.storedResearch / resNeeded, drawAtom, RESEARCH_COLOR);
+	drawProgress(firstX + pieRadius * 2 + 4, obj.storedMinerals / minNeeded, drawGem, MINERAL_COLOR);
 }
 
 // ── Generation ─────────────────────────────────────────────

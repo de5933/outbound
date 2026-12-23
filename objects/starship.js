@@ -1,12 +1,12 @@
 import {
+	FONT_FAMILY,
 	RAMJET_LENGTH,
 	RAMJET_WIDTH,
 	RAMJET_SCOOP_RADIUS,
 	SHIP_LENGTH,
 	SHIP_WIDTH,
-	TEXT_COLOR,
 } from '../constants.js';
-import { drawUpright } from '../camera.js';
+import { drawOutlinedText, queueLabel } from '../labels.js';
 
 export function generateStarship(x, y, angle) {
 	return {
@@ -232,10 +232,12 @@ export function renderStarship(ctx, sx, sy, obj, gameTime) {
 
 	ctx.restore();
 
-	// Name label
-	ctx.fillStyle = `rgba(${TEXT_COLOR[0]},${TEXT_COLOR[1]},${TEXT_COLOR[2]},0.7)`;
-	ctx.font = '11px "Courier New", monospace';
-	ctx.textAlign = 'center';
-	drawUpright(ctx, sx, sy, scoopR, () => ctx.fillText(obj.name, 0, -10));
-	ctx.textAlign = 'start';
+	// Name label. The ramjet the player is flying has no name.
+	if (obj.name) {
+		queueLabel(sx, sy, scoopR, (ctx) => {
+			ctx.font = `11px ${FONT_FAMILY}`;
+			ctx.textAlign = 'center';
+			drawOutlinedText(ctx, obj.name, 0, -10);
+		});
+	}
 }

@@ -2,9 +2,6 @@ import {
 	CHUNK_SIZE,
 	GRAVITY_RANGE_MULT, GRAVITY_STRENGTH, MAX_GRAVITY_RANGE,
 	STAR_FIELD,
-	CLOUD_FIELD,
-	CLOUD_COUNT,
-	CLOUD_HUES,
 	INTERSTELLAR_CHUNK_SIZE, INTERSTELLAR_STAR_DENSITY,
 	SYSTEM_RADIUS, SYSTEM_MAX_COMPANION_STARS,
 	SYSTEM_COMPANION_MIN_DIST, SYSTEM_COMPANION_MAX_DIST,
@@ -56,9 +53,6 @@ export const starLayers = [
 	{ parallax: 0.7, count: 400, maxSize: 2.5, maxBright: 1.0 },
 ];
 
-// Space clouds — dim nebula blobs at the deepest parallax layer
-export const clouds = [];
-
 function generateBackdrop() {
 	for (const layer of starLayers) {
 		layer.stars = [];
@@ -70,24 +64,6 @@ function generateBackdrop() {
 				brightness: Math.random() * layer.maxBright + 0.1,
 			});
 		}
-	}
-
-	clouds.length = 0;
-	const cloudRng = mulberry32(WORLD_SEED ^ 0xdeadbeef);
-	for (let i = 0; i < CLOUD_COUNT; i++) {
-		const h = CLOUD_HUES[Math.floor(cloudRng() * CLOUD_HUES.length)];
-		clouds.push({
-			x: cloudRng() * CLOUD_FIELD - CLOUD_FIELD / 2,
-			y: cloudRng() * CLOUD_FIELD - CLOUD_FIELD / 2,
-			radius: 300 + cloudRng() * 400,
-			color: h,
-			alpha: 1,
-			blobs: Array.from({ length: 3 + Math.floor(cloudRng() * 4) }, () => ({
-				ox: (cloudRng() - 0.5) * 250,
-				oy: (cloudRng() - 0.5) * 250,
-				r: 100 + cloudRng() * 200,
-			})),
-		});
 	}
 }
 generateBackdrop();

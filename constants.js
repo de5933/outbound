@@ -50,16 +50,10 @@ export const LIFE_SUPPORT_CRITICAL = 0.1; // fraction of max O2 at which the war
 // World generation
 export const CHUNK_SIZE = 2000;
 export const STAR_FIELD = 4000;
-export const CLOUD_PARALLAX = 0.02;
-export const CLOUD_FIELD = 6000;
-export const CLOUD_COUNT = 30;
-export const CLOUD_HUES = [
-	[40, 20, 80], // purple
-	[20, 40, 80], // blue
-	[80, 20, 40], // red
-	[20, 60, 60], // teal
-	[60, 40, 20], // amber
-];
+export const GALAXY_PARALLAX = 0.02; // fraction of the ship's movement
+export const GALAXY_SIZE = 2.5; // width of the whole panorama, relative to the longer side of the window
+export const GALAXY_TILT = -0.45; // angle of the band, in radians
+export const GALAXY_BRIGHTNESS = 0.2; // dimmed, so the map and HUD stand out
 
 // Station leveling — requires both research AND minerals to level up.
 // Minerals are quicker to gather than research, so more of them are needed.
@@ -241,6 +235,7 @@ export const SYSTEM_COMPANION_MIN_DIST = 3000;  // min orbit radius for companio
 export const SYSTEM_COMPANION_MAX_DIST = 6000;  // max orbit radius for companion stars
 
 // Text color — base RGB used for all rendered text
+export const FONT_FAMILY = 'Digiva, "Courier New", monospace'; // for canvas text; style.css loads the font and sets it for the menus
 export const TEXT_COLOR = [180, 200, 220];
 
 // Camera ("Rotate with Ship" mode)
@@ -258,10 +253,27 @@ export const MINIMAP_RANGE = 3000;
 export const STATION_ARROW_SIZE = 6;           // half the length of the arrows pointing to off-screen stations
 export const STATION_ARROW_MARGIN = 10;        // from the arrow's center to the screen edge; keeps clear of the HUD
 export const STATION_ARROW_FADE_DIST = 12000;  // stations at least this far away get the dimmest arrow
+export const HOLD_CELL_UNITS = 5; // hold space each cell of the HUD's hold grid stands for
+export const HOLD_CELL_SIZE = 18;
+export const HOLD_CELL_GAP = 2;
+export const HOLD_COLUMNS = 10;
 export const HB_WIDTH = 200;
 export const HB_HEIGHT = 10;
 
 /** World units are meters. Format a distance as "850 m" or "1.2 km". */
 export function formatDistance(d) {
 	return d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.floor(d)} m`;
+}
+
+/** Format a quantity as "999", "1.2K", "12K" or "3.4M". Rounds down, so it never shows more than there is. */
+export function formatAmount(n) {
+	let value = Math.floor(n);
+	let suffix = '';
+	for (const next of ['K', 'M', 'B', 'T']) {
+		if (value < 1000) break;
+		value /= 1000;
+		suffix = next;
+	}
+	// One decimal below 10, where dropping it would lose the most
+	return `${suffix && value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value)}${suffix}`;
 }

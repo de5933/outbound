@@ -5,11 +5,11 @@ import {
 } from './state.js';
 import {
 	CHUNK_SIZE, INTERSTELLAR_CHUNK_SIZE, RESEARCH_DIST_SCALE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
-	MAX_GRAVITY_RANGE, STARSHIP_COMPONENT_TYPES,
+	FONT_FAMILY, MAX_GRAVITY_RANGE, STARSHIP_COMPONENT_TYPES,
 	formatDistance,
 } from './constants.js';
 import {
-	WORLD_SEED, initialMap, hasInitialSeed, starLayers, clouds, objectsNear, getVisibleObjects,
+	WORLD_SEED, initialMap, hasInitialSeed, starLayers, objectsNear, getVisibleObjects,
 	resetWorld, resetWorldPreset, worldMode, presetName, activePreset,
 	getAllCachedStations, getSystemStations, getInterstellarVisibleObjects, getCurrentSystemLayout,
 	getSystemSpawn, serializeStation, restoreStations, placeStarship,
@@ -20,12 +20,14 @@ import { clearJustPressed, consumeWheelDelta } from './input.js';
 import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName } from './saves.js';
 import { openMenu, openPanel, closeMenu, isMenuVisible, onPanelShow, setMenuStatus } from './menu.js';
 import { registerStationName, shipFuelMax, shipO2Max } from './objects/station.js';
+import { homeGalaxy, renderGalaxy, setGalaxy } from './galaxy.js';
+import { renderLabels } from './labels.js';
 import { renderStarship } from './objects/starship.js';
 import { renderShip, renderTrajectory, renderOrbitalVector, renderDamageFlash, renderDamageTint, renderRefuelLines } from './render-ship.js';
-import { renderNebulae, renderStars, renderSpaceObjects, renderExplosion } from './render-world.js';
+import { renderStars, renderSpaceObjects, renderExplosion } from './render-world.js';
 import {
 	renderMinimap, renderStationArrows, renderStatusBars,
-	renderGameOver, renderInteractPrompt, renderInteractMenu, renderScienceIndicator,
+	renderGameOver, renderInteractPrompt, renderInteractMenu, renderHold,
 	renderScienceCounter, renderInventory, renderStationCoreHUD, renderLifeSupportWarning,
 } from './render-hud.js';
 
@@ -112,6 +114,7 @@ function enterGame(key, name) {
 	saveKey = key;
 	saveName = name;
 	inGame = true;
+	setGalaxy(homeGalaxy(universe.homePresetMap, universe.homeSystemSeed));
 	stationCollecting.length = 0; // from the previous game
 	snapCamera();
 	// A ?seed= or ?map= link has done its job once a game starts
@@ -529,7 +532,7 @@ function drawTitleBackground(now) {
 	const camera = { x: now * 0.02, y: 0 };
 	ctx.fillStyle = '#000';
 	ctx.fillRect(0, 0, canvas.width, canvas.height);
-	renderNebulae(ctx, cx, cy, clouds, camera);
+	renderGalaxy(ctx, cx, cy, camera, 1);
 	renderStars(ctx, cx, cy, starLayers, camera);
 }
 
@@ -580,16 +583,17 @@ function draw() {
 			ctx.fill();
 		}
 
+		renderLabels(ctx);
 		ctx.restore(); // end camera transform
 
 		drawUi((canvas, cx, cy) => {
 			// Interstellar HUD, below the speed and map/seed lines
 			const vel = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
-			ctx.font = 'bold 14px "Courier New", monospace';
+			ctx.font = `bold 14px ${FONT_FAMILY}`;
 			ctx.fillStyle = 'rgba(180,200,220,0.8)';
 			ctx.textAlign = 'left';
 			ctx.fillText('Interstellar Space', 16, 80);
-			ctx.font = '12px "Courier New", monospace';
+			ctx.font = `12px ${FONT_FAMILY}`;
 			if (universe.nearStar) {
 				const dx = universe.nearStar.x - ship.x;
 				const dy = universe.nearStar.y - ship.y;
@@ -599,7 +603,7 @@ function draw() {
 				if (vel < INTERSTELLAR_STAR_VISIT_MAX_VEL) {
 					const pulse = 0.6 + Math.sin(gameTime * 4) * 0.2;
 					ctx.fillStyle = `rgba(180,220,255,${pulse})`;
-					ctx.font = '13px "Courier New", monospace';
+					ctx.font = `13px ${FONT_FAMILY}`;
 					ctx.textAlign = 'center';
 					ctx.fillText(`[F] Visit ${universe.nearStar.name}`, cx, cy - 50);
 					ctx.textAlign = 'start';
@@ -607,7 +611,7 @@ function draw() {
 			}
 
 			// System label
-			ctx.font = '11px "Courier New", monospace';
+			ctx.font = `11px ${FONT_FAMILY}`;
 			ctx.fillStyle = 'rgba(180,200,220,0.5)';
 			ctx.textAlign = 'center';
 			ctx.fillText('RAMSCOOP ACTIVE', cx, canvas.height - 20);
@@ -617,7 +621,7 @@ function draw() {
 		});
 	} else {
 		// Normal local draw
-		renderNebulae(ctx, cx, cy, clouds, ship);
+		renderGalaxy(ctx, cx, cy, ship, z);
 		renderStars(ctx, cx, cy, starLayers, ship);
 
 		const visibleObjects = getVisibleObjects(canvas, ship);
@@ -671,6 +675,7 @@ function draw() {
 			renderDamageTint(ctx, cx, cy, ship, gameTime);
 		}
 
+		renderLabels(ctx);
 		ctx.restore(); // end camera transform
 
 		if (boundaryWarning > 0) {
@@ -685,7 +690,7 @@ function draw() {
 			renderStationArrows(ctx, canvas, getSystemStations(), ship, z / ui);
 			renderStatusBars(ctx, canvas, ship);
 			renderLifeSupportWarning(ctx, canvas, ship, gameTime);
-			renderScienceIndicator(ctx, canvas, ship, visibleObjects, gameTime);
+			renderHold(ctx, canvas, ship, gameTime);
 			renderInteractPrompt(ctx, cx, cy, ship, gameTime);
 			renderInteractMenu(ctx, canvas, ship, gameTime);
 			renderInventory(ctx, canvas, ship, gameTime);
@@ -693,7 +698,7 @@ function draw() {
 
 			// Show system label if not home
 			if (universe.currentSystemLabel && universe.currentSystemLabel !== 'Home') {
-				ctx.font = '12px "Courier New", monospace';
+				ctx.font = `12px ${FONT_FAMILY}`;
 				ctx.fillStyle = 'rgba(180,200,220,0.6)';
 				ctx.textAlign = 'center';
 				ctx.fillText(`System: ${universe.currentSystemLabel}`, cx, 20);
@@ -714,7 +719,7 @@ function draw() {
 		applyCamera(ctx, cx, cy, z);
 		ctx.strokeStyle = 'rgba(255,255,0,0.15)';
 		ctx.lineWidth = 1 / z;
-		ctx.font = '9px "Courier New", monospace';
+		ctx.font = `9px ${FONT_FAMILY}`;
 		ctx.fillStyle = 'rgba(255,255,0,0.25)';
 		ctx.textAlign = 'left';
 		ctx.beginPath();
@@ -741,7 +746,7 @@ function draw() {
 	if (autosaveNotifyTime > 0) {
 		const alpha = Math.min(1, autosaveNotifyTime);
 		drawUi((canvas) => {
-			ctx.font = '11px "Courier New", monospace';
+			ctx.font = `11px ${FONT_FAMILY}`;
 			ctx.textAlign = 'right';
 			ctx.fillStyle = `rgba(180,200,220,${alpha * 0.5})`;
 			ctx.fillText(autosaveNotice, canvas.width - 16, canvas.height - 16);
