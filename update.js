@@ -436,7 +436,7 @@ export function update(dt, canvas) {
 	const nearby = objectsNearShip(canvas);
 	let controls = null;
 	if (!ship.interacting) {
-		controls = { ...readPointer(canvas, nearby), ...readWidget(canvas, dt) };
+		controls = { ...readPointer(canvas, nearby), ...readWidget(canvas) };
 		setHoveredStation(controls.hovered);
 		if (controls.dock) dockWith(controls.dock);
 	}
@@ -580,8 +580,8 @@ function fly(dt, autoFlipPressed, controls) {
 	};
 
 	// Manual rotation overrides steering by pointer
-	const turnLeft = keys['KeyQ'] || controls.turn < 0;
-	const turnRight = keys['KeyE'] || controls.turn > 0;
+	const turnLeft = keys['KeyQ'];
+	const turnRight = keys['KeyE'];
 	const killVelocity = keys['KeyZ'] || controls.killVelocity;
 	const manualRotation = turnLeft || turnRight || keys['KeyX'] || killVelocity;
 	if (manualRotation || !hasFuel) ship.steering = false;
@@ -693,7 +693,10 @@ function steer(heading, dt, torque) {
 	if (heading === null) {
 		if (!ship.steering) return 0;
 		const throttle = spinToward(0, 0, dt, torque);
-		if (Math.abs(ship.angularVel) < 0.001) ship.steering = false;
+		if (Math.abs(ship.angularVel) < 0.001) {
+			ship.angularVel = 0;
+			ship.steering = false;
+		}
 		return throttle;
 	}
 	ship.steering = true;
@@ -829,7 +832,7 @@ function updateInterstellar(dt, canvas) {
 
 	// Visit star with [F]
 	const visit = justPressed['KeyF'] && universe.nearStar && Math.hypot(ship.vx, ship.vy) < INTERSTELLAR_STAR_VISIT_MAX_VEL;
-	const controls = readWidget(canvas, dt);
+	const controls = readWidget(canvas);
 	clearJustPressed();
 	if (visit) {
 		visitStar(universe.nearStar);
@@ -839,8 +842,8 @@ function updateInterstellar(dt, canvas) {
 	// Rotation and forward thrust only. No Z kill — the ramjet has no brakes in interstellar space,
 	// so the player must turn round and thrust the other way to slow down.
 	resetThrusters();
-	const turnLeft = keys['KeyQ'] || controls.turn < 0;
-	const turnRight = keys['KeyE'] || controls.turn > 0;
+	const turnLeft = keys['KeyQ'];
+	const turnRight = keys['KeyE'];
 	if (turnLeft) {
 		ship.angularVel -= INTERSTELLAR_ROTATION_SPEED * dt;
 		thrusters.rotateCCW = true;

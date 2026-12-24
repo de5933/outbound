@@ -412,6 +412,11 @@ export function renderScienceCounter(ctx, cx, cy, ship, gameTime, zoom, reach) {
 	const shipTop = cy - Math.max((SHIP_LENGTH / 2 + 10) * zoom, reach + 22);
 	const belowLastLine = hasMinerals ? 30 : 0;
 	let y = shipTop - 16 - belowLastLine - (totalItems - 1) * lineHeight;
+	if (y < 20 && cx - reach > 200) {
+		// No room above the widget on a phone held sideways: put it to the left
+		cx -= reach + 100;
+		y = cy - 75;
+	}
 
 	if (hasScience) {
 		for (const pKey of ship.gatheringScience) {

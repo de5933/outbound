@@ -14,13 +14,14 @@ export const AUTO_FLIP_MAX_SPIN = 3; // rad/s, fastest auto flip will turn the s
 
 // Mouse and touch, in screen pixels
 export const STATION_HIT_RADIUS = 22; // presses this close to a station are on it, even when it is drawn smaller
-export const DRAG_DISTANCE = 10; // how far a press on a rotation button has to move to steer instead
 export const REAIM_DISTANCE = 6; // with "Rotate with Ship", how far the pointer has to move to steer a new way
-export const TAP_TURN_TIME = 0.1; // seconds of turning thrust from tapping a rotation button; holding it gives more
 
-// Flight widget: the ring of buttons around the ship. Sizes are before UI scale.
-export const WIDGET_RADIUS = 62; // smallest distance from the ship to the middle of the buttons
+// Flight widget: the ring and buttons around the ship. Sizes are before UI scale.
+export const WIDGET_RADIUS = 62; // smallest distance from the ship to the icons inside the ring
 export const WIDGET_BUTTON_SIZE = 44;
+export const WIDGET_RING_GAP = 4; // between the ring and what is next to it
+export const WIDGET_RING_WIDTH = 32;
+export const WIDGET_SNAP_ANGLE = Math.PI / 12; // grabbing the ring this close to one of its ticks grabs the tick
 export const WIDGET_IDLE_TIME = 10; // seconds without mouse or touch until it fades out
 
 // Gravity

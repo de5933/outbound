@@ -1,9 +1,11 @@
 // Mouse and touch on open space: turns presses on the canvas into RCS thrust and docking.
-// The buttons around the ship are in flight-widget.js.
+// The ring and buttons around the ship are in flight-widget.js.
 import { STATION_HIT_RADIUS } from './constants.js';
 import { pointer } from './input.js';
-import { ship, zoom } from './state.js';
+import { ship, universe, zoom } from './state.js';
 import { cameraRotation, worldToScreenOffset } from './camera.js';
+import { isOnRing } from './flight-widget.js';
+import { objectsNear } from './world.js';
 import { stationDockRange, stationDrawSize } from './objects/station.js';
 
 /** Offset of a screen position from the ship, which is always at the center of the canvas. */
@@ -30,6 +32,12 @@ function dockableStationAt(offset, nearby) {
 	}) || null;
 }
 
+/** Whether a press at a screen position would be on a station that the ship can dock with. */
+export function isOverStation(canvas, position) {
+	if (universe.mode === 'interstellar') return false;
+	return dockableStationAt(offsetFromShip(canvas, position), objectsNear(ship.x, ship.y, 1000)) !== null;
+}
+
 /**
  * What the pointer asks for this frame, given the objects near the ship:
  * - `rcs`: direction to fire the RCS thrusters in, or null
@@ -49,11 +57,11 @@ export function readPointer(canvas, nearby) {
 		const isNew = !primary.mode;
 		if (isNew) {
 			primary.station = dockableStationAt(offsetFromShip(canvas, primary), nearby);
-			primary.mode = primary.station ? 'station' : 'rcs';
+			primary.mode = primary.station ? 'station' : isOnRing(canvas, primary) ? 'ring' : 'rcs';
 		}
 		if (primary.mode === 'rcs') {
 			if (isNew || !primary.released) controls.rcs = worldAngle(offset);
-		} else if (primary.station && primary.station === under) {
+		} else if (primary.mode === 'station' && primary.station === under) {
 			if (!primary.released) controls.hovered = under;
 			else if (canDock(under)) controls.dock = under;
 		}

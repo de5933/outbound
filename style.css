@@ -65,33 +65,12 @@ canvas {
     z-index: 6;
 }
 
-/* Only on touch screens, which have no Z key: see the end of this file */
-#brake-btn {
-    display: none;
-    position: absolute;
-    right: 12px;
-    bottom: 34px;
-    width: 64px;
-    height: 64px;
-    background: rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(80, 180, 255, 0.4);
-    border-radius: 50%;
-    color: rgb(180, 200, 220);
-    font-family: 'Digiva', 'Courier New', monospace;
-    font-size: 13px;
-    touch-action: none;
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-touch-callout: none;
-    z-index: 4;
+/* The buttons light up by themselves when pressed: no rectangle from the mobile browser on top */
+#flight-widget {
+    -webkit-tap-highlight-color: transparent;
 }
 
-#brake-btn:active {
-    background: rgba(80, 180, 255, 0.3);
-    color: #fff;
-}
-
-/* Flight buttons around the ship. flight-widget.js sets the rotation, --radius and --size. */
+/* Flight controls around the ship. flight-widget.js sets the rotation and the sizes. */
 #flight-widget {
     position: absolute;
     left: 50%;
@@ -107,14 +86,35 @@ canvas {
     transition: opacity 1s; /* fades out, but comes back at once */
 }
 
-/* The ring */
+/* The ring. Presses go through to the canvas, where flight-widget.js picks them up. */
 #flight-widget::before {
     content: '';
     position: absolute;
-    inset: calc(-1 * var(--radius));
-    border: 1px solid rgba(80, 180, 255, 0.2);
+    inset: calc(-1 * var(--ring-outer));
+    border: var(--ring-width) solid rgba(80, 180, 255, 0.1);
     border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(80, 180, 255, 0.3), inset 0 0 0 1px rgba(80, 180, 255, 0.3);
     pointer-events: none;
+}
+
+/* Ticks across the ring at the front, back and sides */
+#flight-widget::after {
+    --tick: rgba(80, 180, 255, 0.7) var(--ring-width), transparent 0 calc(100% - var(--ring-width)), rgba(80, 180, 255, 0.7) 0;
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--ring-outer));
+    background:
+        linear-gradient(var(--tick)) center / 2px 100% no-repeat,
+        linear-gradient(to right, var(--tick)) center / 100% 2px no-repeat;
+    pointer-events: none;
+}
+
+#flight-widget.ring-hover::before {
+    border-color: rgba(80, 180, 255, 0.18);
+}
+
+#flight-widget.turning::before {
+    border-color: rgba(80, 180, 255, 0.25);
 }
 
 #flight-widget button {
@@ -139,20 +139,44 @@ canvas {
     pointer-events: none;
 }
 
-#thrust-btn {
-    transform: translateY(calc(-1 * var(--radius)));
+/* The halves of the circle, with a line between them */
+#flight-widget .half {
+    left: calc(-1 * var(--ring-inner));
+    width: calc(2 * var(--ring-inner));
+    height: var(--ring-inner);
+    padding: 0;
+    background: none;
+    border: 0;
 }
 
-#turn-left-btn {
-    transform: translateX(calc(-1 * var(--radius)));
+#flight-widget #thrust-btn {
+    top: calc(-1 * var(--ring-inner));
+    border-bottom: 1px solid rgba(80, 180, 255, 0.4);
+    border-radius: var(--ring-inner) var(--ring-inner) 0 0;
 }
 
-#turn-right-btn {
-    transform: translateX(var(--radius));
+#flight-widget #kill-velocity-btn {
+    top: 0;
+    border-radius: 0 0 var(--ring-inner) var(--ring-inner);
+}
+
+#flight-widget .half svg {
+    position: absolute;
+    left: calc(var(--ring-inner) - var(--size) * 0.28);
+    width: calc(var(--size) * 0.56);
+    height: calc(var(--size) * 0.56);
+}
+
+#thrust-btn svg {
+    top: calc(var(--ring-inner) - var(--radius) - var(--size) * 0.28);
+}
+
+#kill-velocity-btn svg {
+    top: calc(var(--radius) - var(--size) * 0.28);
 }
 
 #flip-btn {
-    transform: translateY(var(--radius));
+    transform: translateY(var(--flip-radius));
 }
 
 #flight-widget svg {
@@ -174,7 +198,14 @@ canvas {
     }
 }
 
-#flight-widget button.pressed {
+@media (hover: hover) {
+    #flight-widget:not(.over-station) .half:not(.pressed):hover {
+        background: rgba(80, 180, 255, 0.08);
+    }
+}
+
+#flight-widget button.pressed,
+#flight-widget .half.pressed {
     background: rgba(80, 180, 255, 0.3);
     border-color: rgba(80, 180, 255, 0.8);
     color: #fff;
@@ -205,7 +236,6 @@ canvas {
 /* --ui-scale is set from the UI Scale setting. Viewport units inside these need dividing by it. */
 #hud,
 #pause-btn,
-#brake-btn,
 .menu-panel,
 #menu-status,
 #game-over-panel,
@@ -233,7 +263,6 @@ canvas {
 
 #hud.hidden,
 #pause-btn.hidden,
-#brake-btn.hidden,
 #flight-widget.hidden,
 #flight-widget button.hidden,
 .menu-panel.hidden,
@@ -704,10 +733,6 @@ canvas {
 
     .for-keyboard {
         display: none;
-    }
-
-    #brake-btn:not(.hidden) {
-        display: block;
     }
 
     /* iOS zooms the page in on fields with smaller text, and leaves it zoomed */

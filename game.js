@@ -17,9 +17,9 @@ import {
 } from './world.js';
 import { applyCamera, snapCamera, updateCamera, viewHalfExtent } from './camera.js';
 import { update, requestRespawn } from './update.js';
-import { clearJustPressed, consumeWheelDelta, consumePinch, tapKey, bindHoldButton } from './input.js';
+import { clearJustPressed, consumeWheelDelta, consumePinch, tapKey } from './input.js';
 import { clearTapZones, isOverTapZone } from './tap-zones.js';
-import { renderWidget, widgetReach } from './flight-widget.js';
+import { renderWidget, ringCursor, widgetReach } from './flight-widget.js';
 import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName, clearStorage } from './saves.js';
 import { openMenu, openPanel, closeMenu, isMenuVisible, onPanelShow, setMenuStatus } from './menu.js';
 import { registerStationName, shipFuelMax, shipO2Max } from './objects/station.js';
@@ -42,7 +42,6 @@ const seedEl = document.getElementById('seed');
 const seedLabelEl = document.getElementById('seed-label');
 const hudEl = document.getElementById('hud');
 const pauseBtn = document.getElementById('pause-btn');
-const brakeBtn = document.getElementById('brake-btn'); // touch screens only
 const continueBtn = document.getElementById('continue-btn');
 const continueDetail = document.getElementById('continue-detail');
 const seedInput = document.getElementById('seed-input');
@@ -126,7 +125,6 @@ function enterGame(key, name) {
 	history.replaceState(null, '', location.pathname);
 	hudEl.classList.remove('hidden');
 	pauseBtn.classList.remove('hidden');
-	brakeBtn.classList.remove('hidden');
 	updateHudLabel();
 	closeMenu();
 }
@@ -188,7 +186,6 @@ function quitToMainMenu() {
 	resetShip();
 	hudEl.classList.add('hidden');
 	pauseBtn.classList.add('hidden');
-	brakeBtn.classList.add('hidden');
 	openMenu('main');
 }
 
@@ -266,8 +263,6 @@ seedInput.addEventListener('keyup', (e) => {
 });
 resumeBtn.addEventListener('click', closeMenu);
 quitBtn.addEventListener('click', quitToMainMenu);
-
-bindHoldButton(brakeBtn, 'KeyZ');
 
 pauseBtn.addEventListener('click', () => {
 	tapKey('Escape');
@@ -924,7 +919,7 @@ function loop(now) {
 	// update() asks for the pause menu on Escape
 	if (menuOpen && !isMenuVisible()) openMenu('pause');
 
-	canvas.style.cursor = hoveredStation || isOverTapZone() ? 'pointer' : '';
+	canvas.style.cursor = hoveredStation || isOverTapZone() ? 'pointer' : ringCursor(canvas);
 	updateCamera(frameTime);
 	draw();
 }
