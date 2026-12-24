@@ -30,6 +30,7 @@ function freshShip() {
 		interactStation: null,
 		nearStation: null, // closest station (or the ramjet) in docking range
 		menuIndex: 0,     // selected menu item index while docked
+		menuColumn: 0,    // column of the station menu last selected: 0 ship, 1 station
 		science: {},      // { "planetKey": { amount, planetName, planetX, planetY, planetColor, systemSeed } }
 		gatheringScience: [], // keys of the science the ship is gathering right now
 		minerals: 0,           // total minerals carried
@@ -37,7 +38,7 @@ function freshShip() {
 		gatheringMinerals: false, // true when near an asteroid/debris collecting minerals
 		cargo: [],             // [{ destId, destName, destX, destY, originId, originName, originX, originY, amount }]
 		renameStationPending: false,
-		stationSubMenu: null,   // category id when a sub-menu is open (e.g. 'cat-services')
+		stationSubMenu: null,   // category id when a sub-menu is open (e.g. 'cat-upgrades')
 		subMenuIndex: 0,        // selected index within the sub-menu
 		scienceMenuOpen: false,
 		scienceMenuIndex: 0,

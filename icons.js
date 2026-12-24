@@ -138,3 +138,67 @@ export function drawStationCore(ctx, x, y, size, alpha) {
 		ctx.fill();
 	});
 }
+
+/** Draw an icon made of lines in one color, on the same unit square as the others. */
+function drawLines(ctx, x, y, size, alpha, trace) {
+	withIcon(ctx, x, y, size, alpha, () => {
+		ctx.strokeStyle = GLASS_COLOR;
+		ctx.lineWidth = Math.max(1, size * 0.09) / size;
+		ctx.beginPath();
+		trace();
+		ctx.stroke();
+	});
+}
+
+function traceLine(ctx, points) {
+	points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+}
+
+/** Upgrades: two chevrons pointing up. */
+export function drawUpgrade(ctx, x, y, size, alpha) {
+	drawLines(ctx, x, y, size, alpha, () => {
+		traceLine(ctx, [[-0.36, 0], [0, -0.36], [0.36, 0]]);
+		traceLine(ctx, [[-0.36, 0.36], [0, 0], [0.36, 0.36]]);
+	});
+}
+
+/** Volunteer work: a person. */
+export function drawPerson(ctx, x, y, size, alpha) {
+	drawLines(ctx, x, y, size, alpha, () => {
+		ctx.arc(0, -0.2, 0.19, 0, Math.PI * 2);
+		ctx.moveTo(-0.38, 0.42);
+		ctx.bezierCurveTo(-0.38, 0.02, 0.38, 0.02, 0.38, 0.42);
+	});
+}
+
+/** Ramjet: a wide scoop feeding a narrow engine. */
+export function drawRamjet(ctx, x, y, size, alpha) {
+	drawLines(ctx, x, y, size, alpha, () => {
+		traceLine(ctx, [[-0.42, -0.4], [0.42, -0.4], [0.11, -0.02], [0.11, 0.2], [0.24, 0.42], [-0.24, 0.42], [-0.11, 0.2], [-0.11, -0.02], [-0.42, -0.4]]);
+	});
+}
+
+/** Services: a wrench. */
+export function drawWrench(ctx, x, y, size, alpha) {
+	drawLines(ctx, x, y, size, alpha, () => {
+		// The jaw is open to the upper right, with the handle to the lower left
+		ctx.arc(0.18, -0.18, 0.24, 0, Math.PI * 1.5);
+		traceLine(ctx, [[0.01, -0.01], [-0.38, 0.38]]);
+	});
+}
+
+/** Rename: a pencil. */
+export function drawPencil(ctx, x, y, size, alpha) {
+	drawLines(ctx, x, y, size, alpha, () => {
+		traceLine(ctx, [[-0.4, 0.4], [-0.32, 0.1], [0.2, -0.42], [0.42, -0.2], [-0.1, 0.32], [-0.4, 0.4]]);
+	});
+}
+
+/** Undock: an arrow leaving through an open doorway. */
+export function drawExit(ctx, x, y, size, alpha) {
+	drawLines(ctx, x, y, size, alpha, () => {
+		traceLine(ctx, [[-0.02, -0.4], [-0.4, -0.4], [-0.4, 0.4], [-0.02, 0.4]]);
+		traceLine(ctx, [[-0.12, 0], [0.44, 0]]);
+		traceLine(ctx, [[0.22, -0.22], [0.44, 0], [0.22, 0.22]]);
+	});
+}

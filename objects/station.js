@@ -9,7 +9,7 @@ import {
 	SHIP_UPGRADES,
 	STARSHIP_COMPONENT_MIN_LEVEL, STARSHIP_COMPONENT_TYPES,
 	STARSHIP_COMPONENT_COST_RESEARCH, STARSHIP_COMPONENT_COST_MIN,
-	RESEARCH_DIST_SCALE, RESEARCH_INTERSTELLAR_DIST,
+	RESEARCH_DIST_SCALE, RESEARCH_INTERSTELLAR_DIST, formatAmount,
 	SHIP_DRY_MASS, FUEL_MASS, CARGO_MASS, RAMJET_MASS, SHIP_MAX_HP,
 } from '../constants.js';
 import { universe, hoveredStation } from '../state.js';
@@ -31,8 +31,13 @@ const DESIGNATORS = [
 ];
 
 const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
-const LEVEL_COLOR = 'rgb(90,230,110)';
+export const LEVEL_COLOR = 'rgb(90,230,110)';
 const PIE_EMPTY_COLOR = 'rgb(20,25,33)';
+
+/** A station level as shown to the player. */
+export function levelNumeral(level) {
+	return ROMAN_NUMERALS[level - 1] || String(level);
+}
 
 /** Get the research and minerals required to reach the next level. Returns [research, minerals] or null if max. */
 export function levelReqs(level) {
@@ -294,7 +299,7 @@ function getUpgradeItems(station, ship) {
 
 		let status;
 		if (level < u.minLevel) {
-			status = `Lv ${u.minLevel}`;
+			status = `Lv ${levelNumeral(u.minLevel)}`;
 		} else if (count >= max) {
 			status = `${count}/${max} Max`;
 		} else {
@@ -334,109 +339,137 @@ function installUpgrade(upgradeId, station, ship) {
 }
 
 /**
- * Build the top-level menu for a docked station.
- * Each entry is either a category (has `items` array) or a direct action.
- * Categories open a sub-menu when activated; direct items execute immediately.
+ * Build the menu for a docked station: a grid of buttons, each with its `row`. The first rows have two buttons,
+ * at `col` 0 (give from the ship) and 1 (take from the station); the ones below have one that spans both columns.
+ * Categories (with an `items` array) open a sub-menu when activated; other items are direct actions.
  */
 export function getStationMenuItems(station, ship) {
 	const level = station.level || 1;
-	const items = [
-		{ id: 'cat-services', name: 'Services', selectable: true, isCategory: true, items: [
-			{ id: 'refuel', name: 'Refuel', status: 'Docked', active: true, selectable: false },
-			{ id: 'o2', name: 'O\u2082 Resupply', status: 'Docked', active: true, selectable: false },
-			{ id: 'hull-repair', name: 'Hull Repair',
-				status: level >= STATION_HULL_REPAIR_LV
-					? (ship.hp >= ship.maxHp ? 'Full' : `${Math.ceil(ship.hp)}/${ship.maxHp}`)
-					: `Lv ${STATION_HULL_REPAIR_LV}`,
-				active: level >= STATION_HULL_REPAIR_LV,
-				selectable: level >= STATION_HULL_REPAIR_LV && ship.hp < ship.maxHp },
-			{ id: 'remote-refuel', name: 'Remote Refuel', status: level >= STATION_REMOTE_REFUEL_LV ? 'Active' : `Lv ${STATION_REMOTE_REFUEL_LV}`, active: level >= STATION_REMOTE_REFUEL_LV, selectable: false },
-			{ id: 'remote-o2', name: 'Remote O\u2082', status: level >= STATION_REMOTE_O2_LV ? 'Active' : `Lv ${STATION_REMOTE_O2_LV}`, active: level >= STATION_REMOTE_O2_LV, selectable: false },
-		]},
-		{ id: 'volunteer', name: 'Volunteer Work', status: `+${STATION_VOLUNTEER_AMOUNT} Res/Min`, active: true, selectable: true },
-		{ id: 'cat-science', name: 'Science', selectable: true, isCategory: true, items: [
-			{ id: 'collect-science', name: 'Collect Science', status: stationScienceSummary(station), active: hasStationScience(station), selectable: hasStationScience(station) },
-			{ id: 'give-science', name: 'Give Science', status: scienceSummary(ship, station), showResearchIcon: hasScienceToGive(ship, station), active: hasScienceToGive(ship, station), selectable: hasScienceToGive(ship, station) },
-		]},
-		{ id: 'cat-minerals', name: 'Minerals', selectable: true, isCategory: true, items: [
-			// Only stations on an asteroid mine a surplus. It is listed first, as taking it costs no level progress.
-			...(station.onAsteroid ? [{ id: 'collect-surplus', name: 'Collect Surplus', status: minedMineralsSummary(station), active: hasMinedMinerals(station), selectable: hasMinedMinerals(station) && shipCargoFree(ship) >= 1 }] : []),
-			{ id: 'collect-minerals', name: 'Collect Minerals', status: storedMineralsSummary(station, ship), active: station.storedMinerals >= 1, selectable: station.storedMinerals >= 1 && shipCargoFree(ship) >= 1 },
-			{ id: 'give-minerals', name: 'Give Minerals', status: mineralsSummary(ship), active: ship.minerals > 0, selectable: ship.minerals > 0 },
-		]},
-		{ id: 'cat-cargo', name: 'Cargo', selectable: true, isCategory: true, items: [
-			{ id: 'deliver-cargo', name: 'Deliver Cargo', status: deliverableAmount(ship, station) > 0 ? `${Math.floor(deliverableAmount(ship, station))} units` : 'None', active: deliverableAmount(ship, station) > 0, selectable: deliverableAmount(ship, station) > 0 },
-			{ id: 'pick-up-cargo', name: 'Pick Up Cargo', status: cargoPickupStatus(station, ship), active: hasAvailableCargo(station) && shipCargoFree(ship) > 0, selectable: hasAvailableCargo(station) && shipCargoFree(ship) > 0 },
-		]},
-		{ id: 'cat-upgrades', name: 'Ship Upgrades', selectable: true, isCategory: true, items: getUpgradeItems(station, ship) },
-		{
-			id: 'get-core',
-			name: 'Get Station Core',
-			status: level < STATION_CORE_MIN_LEVEL
-				? `Lv ${STATION_CORE_MIN_LEVEL}`
-				: ship.hasStationCore ? 'Carried'
-				: (station.coresAvailable || 0) > 0 ? 'Available'
-				: 'Claimed',
-			active: level >= STATION_CORE_MIN_LEVEL && (station.coresAvailable || 0) > 0,
-			selectable: level >= STATION_CORE_MIN_LEVEL && !ship.hasStationCore && (station.coresAvailable || 0) > 0,
-		},
+	const deliverable = deliverableAmount(ship, station);
+	const cargoOffers = station.availableCargo || [];
+	const hasFreeSpace = shipCargoFree(ship) >= 1;
+	const pairs = [
+		[
+			{ id: 'give-science', ...giveScienceLabel(ship, station), icon: 'science', selectable: hasScienceToGive(ship, station) },
+			{ id: 'collect-science', name: `Take ${formatAmount(stationScienceAmount(station))} Science`, icon: 'science', selectable: getStationScienceEntries(station).length > 0 },
+		],
+		[
+			{ id: 'give-minerals', name: `Give ${formatAmount(ship.minerals)} Minerals`, icon: 'minerals', selectable: ship.minerals >= 1 },
+			getMineralPickup(station, ship),
+		],
+		[
+			{ id: 'deliver-cargo', name: `Give ${formatAmount(deliverable)} Cargo`, icon: 'cargo', selectable: deliverable > 0 },
+			{
+				id: 'pick-up-cargo', icon: 'cargo',
+				...takeLabel(ship, 'Cargo', cargoOffers.reduce((sum, c) => sum + c.amount, 0), `to ${cargoOffers.length} station${cargoOffers.length === 1 ? '' : 's'}`),
+				selectable: cargoOffers.length > 0 && hasFreeSpace,
+			},
+		],
 	];
-	// Starship component production — all 4 parts available, but once one is bought the station is spent
+
+	// All 4 starship components are available, but once one is bought the station is spent
 	const compItems = STARSHIP_COMPONENT_TYPES.map(compType => {
 		const carried = ship.starshipComponents[compType];
 		const costMet = station.storedResearch >= STARSHIP_COMPONENT_COST_RESEARCH && station.storedMinerals >= STARSHIP_COMPONENT_COST_MIN;
-		let status, selectable;
-		if (level < STARSHIP_COMPONENT_MIN_LEVEL) {
-			status = `Lv ${STARSHIP_COMPONENT_MIN_LEVEL}`;
-			selectable = false;
-		} else if (station.componentSold) {
-			status = 'Sold Out';
-			selectable = false;
-		} else if (carried) {
-			status = 'Carried';
-			selectable = false;
-		} else {
-			status = '';
-			selectable = costMet;
-		}
+		const forSale = level >= STARSHIP_COMPONENT_MIN_LEVEL && !station.componentSold;
+		let status = '';
+		if (level < STARSHIP_COMPONENT_MIN_LEVEL) status = `Lv ${levelNumeral(STARSHIP_COMPONENT_MIN_LEVEL)}`;
+		else if (station.componentSold) status = 'Sold Out';
+		else if (carried) status = 'Carried';
 		return {
 			id: `build-component-${compType}`,
 			name: compType,
 			status,
-			active: level >= STARSHIP_COMPONENT_MIN_LEVEL && !station.componentSold,
-			selectable,
+			active: forSale,
+			selectable: forSale && !carried && costMet,
 			costs: { research: STARSHIP_COMPONENT_COST_RESEARCH, minerals: STARSHIP_COMPONENT_COST_MIN },
-			showCosts: !carried && !station.componentSold && level >= STARSHIP_COMPONENT_MIN_LEVEL,
+			showCosts: forSale && !carried,
 		};
 	});
-	items.push({
-		id: 'cat-ramjet', name: 'Ramjet Parts',
-		status: level < STARSHIP_COMPONENT_MIN_LEVEL ? `Lv ${STARSHIP_COMPONENT_MIN_LEVEL}` : '',
-		active: level >= STARSHIP_COMPONENT_MIN_LEVEL,
-		selectable: level >= STARSHIP_COMPONENT_MIN_LEVEL,
-		isCategory: true, items: compItems,
+
+	const coreLocked = level < STATION_CORE_MIN_LEVEL;
+	const hasCore = (station.coresAvailable || 0) > 0;
+	const wide = [
+		{ id: 'cat-upgrades', name: 'Upgrade Ship', icon: 'upgrade', selectable: true, isCategory: true, items: getUpgradeItems(station, ship) },
+		{
+			id: 'get-core', name: 'Get Station Core', icon: 'core', locked: coreLocked,
+			status: coreLocked ? `Lv ${levelNumeral(STATION_CORE_MIN_LEVEL)}` : ship.hasStationCore ? 'Carried' : hasCore ? 'Available' : 'Claimed',
+			selectable: !coreLocked && !ship.hasStationCore && hasCore,
+		},
+		{ id: 'volunteer', name: 'Volunteer Work', icon: 'volunteer', status: `+${STATION_VOLUNTEER_AMOUNT}`, showResourceIcons: true, selectable: true },
+		{
+			id: 'cat-ramjet', name: 'Ramjet Parts', icon: 'ramjet', locked: level < STARSHIP_COMPONENT_MIN_LEVEL,
+			status: level < STARSHIP_COMPONENT_MIN_LEVEL ? `Lv ${levelNumeral(STARSHIP_COMPONENT_MIN_LEVEL)}` : '',
+			selectable: level >= STARSHIP_COMPONENT_MIN_LEVEL, isCategory: true, items: compItems,
+		},
+		{ id: 'cat-services', name: 'Services', icon: 'services', selectable: true, isCategory: true, items: getServiceItems(level) },
+	];
+	if (station.isDynamic) wide.push({ id: 'rename', name: 'Rename Station', icon: 'rename', selectable: true });
+	wide.push({ id: 'undock', name: 'Undock', icon: 'undock', shortcut: '[F]', selectable: true });
+
+	return [
+		...pairs.flatMap((pair, row) => pair.map((item, col) => ({ ...item, row, col }))),
+		...wide.map((item, i) => ({ ...item, row: pairs.length + i })),
+	];
+}
+
+/** Name and status of a button to take something into the hold: how much would fit, and what limits it or else `note`. */
+function takeLabel(ship, what, amount, note = '') {
+	const free = shipCargoFree(ship);
+	const available = Math.floor(amount);
+	let status = note;
+	if (available < 1) status = '';
+	else if (free < 1) status = 'Hold Full';
+	else if (free < available) status = `of ${formatAmount(available)}, hold limit`;
+	// With a full hold, show what is being missed
+	return { name: `Take ${formatAmount(free < 1 ? available : Math.min(available, free))} ${what}`, status };
+}
+
+/**
+ * The button to take minerals from a station. Asteroid stations also mine a surplus, so there it opens a sub-menu
+ * to choose between that and the station's level progress.
+ */
+function getMineralPickup(station, ship) {
+	const hasFreeSpace = shipCargoFree(ship) >= 1;
+	const canTakeStored = station.storedMinerals >= 1 && hasFreeSpace;
+	if (!station.onAsteroid) {
+		return { id: 'collect-minerals', ...takeLabel(ship, 'Minerals', station.storedMinerals), icon: 'minerals', selectable: canTakeStored };
+	}
+	const canTakeSurplus = hasMinedMinerals(station) && hasFreeSpace;
+	return {
+		id: 'cat-minerals',
+		title: 'Take Minerals',
+		...(hasMinedMinerals(station)
+			? takeLabel(ship, 'Minerals', station.minedMinerals, 'mined surplus')
+			: takeLabel(ship, 'Minerals', station.storedMinerals, 'level progress')),
+		icon: 'minerals',
+		selectable: canTakeSurplus || canTakeStored,
+		isCategory: true,
+		items: [
+			// Listed first, as taking it costs no level progress
+			{ id: 'collect-surplus', name: 'Mined Surplus', status: minedMineralsSummary(station), active: hasMinedMinerals(station), selectable: canTakeSurplus },
+			{ id: 'collect-minerals', name: 'Level Progress', status: storedMineralsSummary(station, ship), active: station.storedMinerals >= 1, selectable: canTakeStored },
+		],
+	};
+}
+
+/** What the station does for the ship by itself, for information. */
+function getServiceItems(level) {
+	return [
+		['Refuel', 1, 'Docked'],
+		['O\u2082 Resupply', 1, 'Docked'],
+		['Hull Repair', STATION_HULL_REPAIR_LV, 'Docked'],
+		['Remote Refuel', STATION_REMOTE_REFUEL_LV, 'Active'],
+		['Remote O\u2082', STATION_REMOTE_O2_LV, 'Active'],
+	].map(([name, minLevel, status]) => {
+		const active = level >= minLevel;
+		return { name, status: active ? status : `Lv ${levelNumeral(minLevel)}`, active, selectable: false };
 	});
-	if (station.isDynamic) {
-		items.push({ id: 'rename', name: 'Rename Station', status: station.name, active: true, selectable: true });
-	}
-	return items;
 }
 
-/** Check if a station has accumulated any science from nearby planets. */
-function hasStationScience(station) {
-	if (!station.science) return false;
-	for (const key in station.science) {
-		if (station.science[key].amount > 0) return true;
-	}
-	return false;
-}
-
-/** Short summary of station's accumulated science (from nearby planets). */
-function stationScienceSummary(station) {
-	if (!station.science || !hasStationScience(station)) return 'None';
-	let total = 0;
-	for (const key in station.science) total += station.science[key].amount;
-	return `${Math.floor(total)}`;
+/** How much science a station has gathered from nearby planets, in whole units. */
+function stationScienceAmount(station) {
+	return getStationScienceEntries(station).reduce((sum, { entry }) => sum + Math.floor(entry.amount), 0);
 }
 
 /** Get collectible science entries from a station. Returns [{ key, entry }]. */
@@ -490,16 +523,15 @@ export function researchPerScience(station, entry) {
 	return dist / RESEARCH_DIST_SCALE;
 }
 
-/** Short summary for the give-science menu item status. */
-function scienceSummary(ship, station) {
-	if (!hasScienceToGive(ship, station)) return 'None';
-	let total = 0;
-	for (const key in ship.science) {
-		if (ship.science[key].amount > 0 && !stationCollectsScience(station, key)) {
-			total += ship.science[key].amount * researchPerScience(station, ship.science[key]);
-		}
+/** Name and status of the button to give a station science: how much, and the research it would make. */
+function giveScienceLabel(ship, station) {
+	let amount = 0;
+	let research = 0;
+	for (const { entry } of getScienceEntries(ship, station)) {
+		amount += entry.amount;
+		research += entry.amount * researchPerScience(station, entry);
 	}
-	return `${Math.floor(total)}`;
+	return { name: `Give ${formatAmount(amount)} Science`, status: amount > 0 ? `+${formatAmount(research)} research` : '' };
 }
 
 /** How many minerals an asteroid station mines beyond its level progress before it stops. */
@@ -535,25 +567,6 @@ function collectStationMinerals(station, ship, source) {
 	ship.minerals += take;
 	station[source] -= take;
 	return take;
-}
-
-/** Short summary for the give-minerals menu item status. */
-function mineralsSummary(ship) {
-	if (ship.minerals <= 0) return 'None';
-	return `${Math.floor(ship.minerals)} units`;
-}
-
-function hasAvailableCargo(station) {
-	return station.availableCargo && station.availableCargo.length > 0;
-}
-
-function cargoPickupStatus(station, ship) {
-	if (!hasAvailableCargo(station)) return 'None';
-	let total = 0;
-	for (const c of station.availableCargo) total += c.amount;
-	const free = shipCargoFree(ship);
-	if (free <= 0) return 'Hold Full';
-	return `${station.availableCargo.length} dest (${Math.floor(total)} units)`;
 }
 
 /** Get science entries for the sub-menu. Returns [{ key, entry }].
@@ -606,18 +619,13 @@ function giveMinerals(ship, station) {
 /** Execute a menu item action. Returns true if an action was performed. */
 export function executeMenuItem(itemId, station, ship) {
 	switch (itemId) {
-		case 'hull-repair':
-			if (station.level >= STATION_HULL_REPAIR_LV && ship.hp < ship.maxHp) {
-				ship.hp = ship.maxHp;
-				return true;
-			}
-			return false;
 		case 'volunteer':
 			station.storedResearch += STATION_VOLUNTEER_AMOUNT;
 			station.storedMinerals += STATION_VOLUNTEER_AMOUNT;
 			tryLevelUp(station);
 			return true;
 		case 'collect-science':
+			if (getStationScienceEntries(station).length === 1) return collectStationScience(station, ship) > 0;
 			ship.collectScienceMenuOpen = true;
 			ship.collectScienceMenuIndex = 0;
 			return true;
@@ -626,6 +634,7 @@ export function executeMenuItem(itemId, station, ship) {
 		case 'collect-minerals':
 			return collectStationMinerals(station, ship, 'storedMinerals') > 0;
 		case 'give-science':
+			if (getScienceEntries(ship, station).length === 1) return giveScience(ship, station, 'all') > 0;
 			ship.scienceMenuOpen = true;
 			ship.scienceMenuIndex = 0;
 			return true;
@@ -923,7 +932,7 @@ function drawStationLabel(ctx, obj) {
 	if (level > 1) {
 		ctx.font = `bold 12px ${FONT_FAMILY}`;
 		ctx.textAlign = 'right';
-		drawOutlinedText(ctx, ROMAN_NUMERALS[level - 1], -nameHalf - gap, textY, LEVEL_COLOR);
+		drawOutlinedText(ctx, levelNumeral(level), -nameHalf - gap, textY, LEVEL_COLOR);
 	}
 
 	// Research, then minerals, each an icon over a pie chart

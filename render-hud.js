@@ -9,7 +9,8 @@ import {
 } from './constants.js';
 import { cameraRotation, worldToScreenOffset } from './camera.js';
 import {
-	drawAtom, drawCargoBox, drawFlask, drawGem, drawStationCore, CARGO_COLOR, MINERAL_COLOR, RESEARCH_COLOR,
+	drawAtom, drawCargoBox, drawExit, drawFlask, drawGem, drawPencil, drawPerson, drawRamjet, drawStationCore, drawUpgrade, drawWrench,
+	CARGO_COLOR, MINERAL_COLOR, RESEARCH_COLOR,
 } from './icons.js';
 import { objectsNear } from './world.js';
 import { universe, godMode } from './state.js';
@@ -18,13 +19,31 @@ import { addTapZone, setWindowZones } from './tap-zones.js';
 import {
 	levelReqs, researchPerScience, stationPopulation, getStationMenuItems, getScienceEntries, getStationScienceEntries,
 	shipCargoUsed, shipCargoCapacity, shipFuelMax, shipO2Max, lookupStationName, stationMaxDockSpeed, stationDrawSize,
-	getHoldItems,
+	getHoldItems, levelNumeral, LEVEL_COLOR,
 } from './objects/station.js';
 
 // Rows of the in-game menus, tall enough on touch screens to hit with a finger
 const MENU_ROW = touchUi ? 25 : 18;
 const LIST_ROW = touchUi ? 26 : 20;
-const STATION_MENU_HEIGHT = touchUi ? 384 : 328;
+
+// The station menu's buttons
+const STATION_GRID_TOP = 116;
+const STATION_PAIR_HEIGHT = 34; // give and take
+const STATION_WIDE_HEIGHT = touchUi ? 30 : 24;
+const STATION_BUTTON_GAP = 5;
+const STATION_WIDE_GAP = 6; // more, between the two kinds
+const STATION_ICONS = {
+	science: (ctx, x, y, alpha) => drawFlask(ctx, x, y, 20, null, alpha),
+	minerals: (ctx, x, y, alpha) => drawGem(ctx, x, y, 20, MINERAL_COLOR, alpha),
+	cargo: (ctx, x, y, alpha) => drawCargoBox(ctx, x, y, 18, alpha),
+	upgrade: (ctx, x, y, alpha) => drawUpgrade(ctx, x, y, 15, alpha),
+	core: (ctx, x, y, alpha) => drawStationCore(ctx, x, y, 17, alpha),
+	volunteer: (ctx, x, y, alpha) => drawPerson(ctx, x, y, 16, alpha),
+	ramjet: (ctx, x, y, alpha) => drawRamjet(ctx, x, y, 16, alpha),
+	services: (ctx, x, y, alpha) => drawWrench(ctx, x, y, 17, alpha),
+	rename: (ctx, x, y, alpha) => drawPencil(ctx, x, y, 15, alpha),
+	undock: (ctx, x, y, alpha) => drawExit(ctx, x, y, 15, alpha),
+};
 
 const HINT_KEYS = { SPACE: 'Space', TAB: 'Tab', DEL: 'Delete', F: 'KeyF', T: 'KeyT', Y: 'KeyY', N: 'KeyN' };
 
@@ -714,13 +733,13 @@ function drawMenuItems(ctx, items, ship, indexKey, leftCol, menuX, menuW, startY
 			ctx.fillStyle = textColor(0.95);
 			ctx.fillText(`${numLabel}.`, leftCol, y);
 			ctx.fillText(item.name, nameCol, y);
-			if (item.status && !item.isCategory) { ctx.fillStyle = textColor(0.9); ctx.textAlign = 'right'; ctx.fillText(item.status, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
+			if (item.status) { ctx.fillStyle = textColor(0.9); ctx.textAlign = 'right'; ctx.fillText(item.status, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
 		} else if (item.selectable) {
 			ctx.fillStyle = textColor(0.5);
 			ctx.fillText(`${numLabel}.`, leftCol, y);
 			ctx.fillStyle = textColor(0.7);
 			ctx.fillText(item.name, nameCol, y);
-			if (item.status && !item.isCategory) { ctx.fillStyle = textColor(0.5); ctx.textAlign = 'right'; ctx.fillText(item.status, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
+			if (item.status) { ctx.fillStyle = textColor(0.5); ctx.textAlign = 'right'; ctx.fillText(item.status, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
 		} else if (item.active) {
 			ctx.fillStyle = textColor(0.8);
 			ctx.fillText(item.name, nameCol, y);
@@ -729,14 +748,6 @@ function drawMenuItems(ctx, items, ship, indexKey, leftCol, menuX, menuW, startY
 			ctx.fillStyle = textColor(0.3);
 			ctx.fillText(item.name, nameCol, y);
 			if (item.status) { ctx.textAlign = 'right'; ctx.fillStyle = textColor(0.25); ctx.fillText(`\u{1F512} ${item.status}`, menuX + menuW - 24, y); ctx.textAlign = 'left'; }
-		}
-
-		// Category indicator (arrow)
-		if (item.isCategory && item.selectable) {
-			ctx.textAlign = 'right';
-			ctx.fillStyle = textColor(isSel ? 0.8 : 0.4);
-			ctx.fillText('\u25B8', menuX + menuW - 24, y);
-			ctx.textAlign = 'left';
 		}
 
 		// Costs with their resource icons, right-aligned to the left of the status
@@ -756,14 +767,8 @@ function drawMenuItems(ctx, items, ship, indexKey, leftCol, menuX, menuW, startY
 			ctx.textAlign = 'left';
 		}
 
-		if (item.showResearchIcon) {
-			const statusW = ctx.measureText(item.status).width;
-			drawAtom(ctx, menuX + menuW - 24 - statusW - 11, y - 4, 13, RESEARCH_COLOR, isSel ? 1 : 0.8);
-		}
-
 		y += MENU_ROW;
 	}
-	return y;
 }
 
 export function renderInteractMenu(ctx, canvas, ship, gameTime) {
@@ -773,8 +778,13 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 
 	const level = station.level || 1;
 
+	const menuItems = getStationMenuItems(station, ship);
+	const wideCount = menuItems.filter(item => item.col === undefined).length;
+	const pairCount = menuItems[menuItems.length - 1].row + 1 - wideCount;
+	const wideTop = STATION_GRID_TOP + pairCount * (STATION_PAIR_HEIGHT + STATION_BUTTON_GAP) + STATION_WIDE_GAP;
+
 	const menuW = 340;
-	const menuH = STATION_MENU_HEIGHT;
+	const menuH = wideTop + wideCount * (STATION_WIDE_HEIGHT + STATION_BUTTON_GAP) + (touchUi ? 14 : 36);
 	const menuX = (canvas.width - menuW) / 2;
 	const menuY = (canvas.height - menuH) / 2;
 	const leftCol = menuX + 24;
@@ -783,16 +793,20 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 	fitPanel(ctx, canvas, menuW, menuH);
 	drawMenuPanel(ctx, canvas, menuX, menuY, menuW, menuH);
 
-	// Station name header
-	ctx.fillStyle = textColor(1);
+	// Level and station name, as on the map
+	const numeral = levelNumeral(level);
 	ctx.font = `bold 18px ${FONT_FAMILY}`;
-	ctx.textAlign = 'center';
-	ctx.fillText(station.name, menuX + menuW / 2, menuY + 30);
+	const numeralW = ctx.measureText(numeral).width + 8;
+	const nameX = menuX + (menuW - numeralW - ctx.measureText(station.name).width) / 2 + numeralW;
+	ctx.fillStyle = LEVEL_COLOR;
+	ctx.fillText(numeral, nameX - numeralW, menuY + 30);
+	ctx.fillStyle = textColor(1);
+	ctx.fillText(station.name, nameX, menuY + 30);
 
-	// Level badge
 	ctx.font = `12px ${FONT_FAMILY}`;
 	ctx.fillStyle = textColor(0.9);
-	ctx.fillText(`Level ${level}`, menuX + menuW / 2, menuY + 48);
+	ctx.textAlign = 'center';
+	ctx.fillText(`Population ${stationPopulation(station).toLocaleString()}`, menuX + menuW / 2, menuY + 48);
 
 	// Research + Minerals progress bars
 	const reqs = levelReqs(level);
@@ -827,23 +841,8 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 	ctx.strokeStyle = 'rgba(80,180,255,0.3)'; ctx.lineWidth = 1;
 	ctx.beginPath(); ctx.moveTo(menuX + 20, menuY + 88); ctx.lineTo(menuX + menuW - 20, menuY + 88); ctx.stroke();
 
-	// Population
-	let y = menuY + 106;
-	ctx.font = `13px ${FONT_FAMILY}`;
-	ctx.fillStyle = textColor(0.7);
-	ctx.fillText(`POP:    ${stationPopulation(station).toLocaleString()}`, leftCol, y);
-	y += 16;
-
-	// Divider
-	ctx.strokeStyle = 'rgba(80,180,255,0.15)';
-	ctx.beginPath(); ctx.moveTo(menuX + 20, y - 2); ctx.lineTo(menuX + menuW - 20, y - 2); ctx.stroke();
-	y += 6;
-
-	// Top-level menu items
-	const menuItems = getStationMenuItems(station, ship);
-	drawMenuItems(ctx, menuItems, ship, 'menuIndex', leftCol, menuX, menuW, y, gameTime);
-
-	drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, '[W/S] Select  [SPACE] Open  [F] Undock');
+	drawStationGrid(ctx, menuItems, ship, { menuX, menuY, menuW, pairCount, wideTop }, gameTime);
+	if (!touchUi) drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, '[WASD] Move  [SPACE] Select');
 
 	// ── Sub-menu overlays ──────────────────────────────────
 	const panel = { menuX, menuY, menuW, menuH, leftCol };
@@ -858,6 +857,73 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 		if (cat) renderCategorySubMenu(ctx, panel, cat, ship, gameTime);
 	}
 	ctx.restore();
+}
+
+/** The station menu's buttons: give and take side by side, then the wide ones. */
+function drawStationGrid(ctx, items, ship, { menuX, menuY, menuW, pairCount, wideTop }, gameTime) {
+	const left = menuX + 20;
+	const fullW = menuW - 40;
+	const columnGap = 8;
+	const pairW = (fullW - columnGap) / 2;
+
+	ctx.font = `bold 11px ${FONT_FAMILY}`;
+	ctx.fillStyle = textColor(0.6);
+	ctx.textAlign = 'center';
+	['SHIP', 'STATION'].forEach((title, col) => {
+		ctx.fillText(title, left + col * (pairW + columnGap) + pairW / 2, menuY + STATION_GRID_TOP - 8);
+	});
+	ctx.textAlign = 'left';
+
+	items.forEach((item, i) => {
+		const isPair = item.col !== undefined;
+		const isSel = i === ship.menuIndex;
+		const w = isPair ? pairW : fullW;
+		const h = isPair ? STATION_PAIR_HEIGHT : STATION_WIDE_HEIGHT;
+		const x = left + (isPair ? item.col * (pairW + columnGap) : 0);
+		const y = menuY + (isPair
+			? STATION_GRID_TOP + item.row * (h + STATION_BUTTON_GAP)
+			: wideTop + (item.row - pairCount) * (h + STATION_BUTTON_GAP));
+
+		const pulse = 0.2 + Math.sin(gameTime * 4) * 0.05;
+		ctx.fillStyle = `rgba(80,180,255,${!item.selectable ? 0.02 : isSel ? pulse : 0.06})`;
+		ctx.fillRect(x, y, w, h);
+		ctx.strokeStyle = `rgba(80,180,255,${isSel ? 0.9 : item.selectable ? 0.35 : 0.12})`;
+		ctx.lineWidth = 1;
+		ctx.strokeRect(x, y, w, h);
+
+		const alpha = !item.selectable ? 0.35 : isSel ? 1 : 0.8;
+		const middle = y + h / 2;
+		STATION_ICONS[item.icon](ctx, x + 19, middle, alpha);
+		const status = item.locked ? `\u{1F512} ${item.status}` : item.status;
+		ctx.fillStyle = textColor(alpha);
+		ctx.font = `13px ${FONT_FAMILY}`;
+		ctx.fillText(item.name, x + 38, isPair && status ? y + 15 : middle + 4, w - 42); // squeezed if very long
+		ctx.font = `11px ${FONT_FAMILY}`;
+		ctx.fillStyle = textColor(alpha * 0.75);
+		if (isPair) {
+			if (status) ctx.fillText(status, x + 38, y + 28, w - 42);
+		} else {
+			ctx.textAlign = 'right';
+			let right = x + w - 10;
+			if (item.showResourceIcons) {
+				drawGem(ctx, right - 7, middle, 14, MINERAL_COLOR, alpha);
+				drawAtom(ctx, right - 25, middle, 15, RESEARCH_COLOR, alpha);
+				right -= 38;
+			}
+			const shortcut = touchUi ? '' : item.shortcut;
+			ctx.fillText(status || shortcut || (item.isCategory ? '\u25B8' : ''), right, middle + 4);
+			ctx.textAlign = 'left';
+		}
+
+		// The gaps count too, for fingers
+		const grow = STATION_BUTTON_GAP / 2;
+		if (item.selectable) {
+			addTapZone(ctx, x, y - grow, w, h + grow * 2, () => {
+				ship.menuIndex = i;
+				tapKey('Space');
+			});
+		}
+	});
 }
 
 /** Cover the station menu with a sub-menu's panel, title and subtitle. */
@@ -937,18 +1003,19 @@ function rightText(ctx, { menuX, menuW }, dimAlpha) {
 
 function renderCategorySubMenu(ctx, panel, cat, ship, gameTime) {
 	const { menuX, menuY, menuW, menuH, leftCol } = panel;
-	drawSubMenuFrame(ctx, panel, cat.name, ship.interactStation.name);
+	drawSubMenuFrame(ctx, panel, cat.title || cat.name, ship.interactStation.name);
 	drawMenuItems(ctx, cat.items, ship, 'subMenuIndex', leftCol, menuX, menuW, menuY + 72, gameTime);
-	drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, '[W/S] Select  [SPACE] Use  [TAB] Back');
+	const canUse = cat.items.some(item => item.selectable);
+	drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, canUse ? '[W/S] Select  [SPACE] Use  [TAB] Back' : '[TAB] Back');
 }
 
 function renderCargoPickupSubMenu(ctx, panel, station, ship, gameTime) {
 	const cargos = station.availableCargo || [];
 	const draw = rightText(ctx, panel, 0.5);
 	renderListSubMenu(ctx, panel, {
-		title: 'Pick Up Cargo',
+		title: 'Take Cargo',
 		subtitle: `from ${station.name}`,
-		allLabel: 'Pick Up All',
+		allLabel: 'Take All',
 		allValue: `${Math.floor(cargos.reduce((sum, c) => sum + c.amount, 0))} units`,
 		rows: cargos.map((c) => {
 			const dist = Math.hypot(c.destX - station.x, c.destY - station.y);
@@ -968,9 +1035,9 @@ function renderCargoPickupSubMenu(ctx, panel, station, ship, gameTime) {
 function renderCollectScienceSubMenu(ctx, panel, station, ship, gameTime) {
 	const entries = getStationScienceEntries(station);
 	renderListSubMenu(ctx, panel, {
-		title: 'Collect Science',
+		title: 'Take Science',
 		subtitle: `from ${station.name}`,
-		allLabel: 'Collect All',
+		allLabel: 'Take All',
 		allValue: `${formatAmount(entries.reduce((sum, e) => sum + Math.floor(e.entry.amount), 0))} sci`,
 		rows: entries.map(({ entry }) => ({
 			label: entry.planetName,
@@ -980,7 +1047,7 @@ function renderCollectScienceSubMenu(ctx, panel, station, ship, gameTime) {
 		ship,
 		indexKey: 'collectScienceMenuIndex',
 		drawValue: rightText(ctx, panel, 0.5),
-		footer: '[W/S] Select  [SPACE] Collect  [TAB] Back',
+		footer: '[W/S] Select  [SPACE] Take  [TAB] Back',
 	}, gameTime);
 }
 

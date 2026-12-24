@@ -6,7 +6,7 @@ import {
 	LIFE_SUPPORT_DRAIN, LIFE_SUPPORT_NO_FUEL_MULT,
 	PLANET_DPS_BASE, PLANET_DPS_DEPTH, PLANET_DRAG_BASE, PLANET_DRAG_DEPTH,
 	IMPACT_SAFE_SPEED, IMPACT_REF_SPEED, DEBRIS_IMPACT_DPS, ASTEROID_IMPACT_DPS,
-	STATION_REMOTE_REFUEL_LV, STATION_REMOTE_O2_LV,
+	STATION_HULL_REPAIR_LV, STATION_REMOTE_REFUEL_LV, STATION_REMOTE_O2_LV,
 	SCIENCE_COLLECT_RATE, MINERAL_COLLECT_RATE, MINERAL_COLLECT_RANGE,
 	MINERAL_DEBRIS_RATE, MINERAL_DEBRIS_RANGE, MINERAL_PICKUP_RANGE,
 	CARGO_SEARCH_RANGE, CARGO_GEN_INTERVAL,
@@ -104,6 +104,24 @@ function navigateMenu(items, indexKey) {
 	return justPressed['Space'] ? items[ship[indexKey]] : null;
 }
 
+/**
+ * Navigate the station menu's grid of buttons with WASD or the arrow keys. Every button can be selected, so the
+ * selection stays put when one runs out, but only selectable ones return an item when activated.
+ */
+function navigateStationGrid(items) {
+	const current = items[ship.menuIndex] || items[0];
+	// Remembered while on the wide buttons, to come back to
+	if (current.col !== undefined) ship.menuColumn = current.col;
+	const row = stepSelection(current.row, items[items.length - 1].row + 1);
+	if (current.col !== undefined) {
+		if (justPressed['KeyA'] || justPressed['ArrowLeft']) ship.menuColumn = 0;
+		if (justPressed['KeyD'] || justPressed['ArrowRight']) ship.menuColumn = 1;
+	}
+	ship.menuIndex = items.findIndex(item => item.row === row && (item.col === undefined || item.col === ship.menuColumn));
+	const item = items[ship.menuIndex];
+	return justPressed['Space'] && item.selectable ? item : null;
+}
+
 /** Navigate a sub-menu listing an "All" row, then one row per entry. Space hands `take` 'all' or the entry. */
 function navigateListMenu(indexKey, entries, take) {
 	ship[indexKey] = stepSelection(ship[indexKey], entries.length + 1);
@@ -147,10 +165,13 @@ function updateStationMenu() {
 		const item = category && navigateMenu(category.items, 'subMenuIndex');
 		if (item) executeMenuItem(item.id, station, ship);
 	} else {
-		const item = navigateMenu(getStationMenuItems(station, ship), 'menuIndex');
+		const item = navigateStationGrid(getStationMenuItems(station, ship));
 		if (item && item.isCategory) {
 			ship.stationSubMenu = item.id;
 			ship.subMenuIndex = 0;
+		} else if (item && item.id === 'undock') {
+			undock();
+			keys['Space'] = false; // or the press would go on to fire the main drive
 		} else if (item) {
 			executeMenuItem(item.id, station, ship);
 		}
@@ -320,7 +341,7 @@ function dockWith(station) {
 	}
 	ship.interacting = true;
 	ship.interactStation = station;
-	ship.menuIndex = 0;
+	ship.menuIndex = Math.max(0, getStationMenuItems(station, ship).findIndex(item => item.selectable));
 	ship.deployConfirm = false;
 	// Halt all movement — momentum is dumped on docking
 	ship.vx = 0;
@@ -342,6 +363,7 @@ function updateDocked(dt, nearby) {
 	ship.refuelStations = ship.interacting && ship.fuel < fuelMax ? [station] : [];
 	ship.fuel = Math.min(fuelMax, ship.fuel + REFUEL_RATE * dt);
 	ship.lifeSupport = shipO2Max(ship);
+	if (station.level >= STATION_HULL_REPAIR_LV) ship.hp = ship.maxHp;
 	// Stations keep collecting while the ship is docked
 	collectResources(dt, nearby, false);
 	advanceGameTime(dt);
