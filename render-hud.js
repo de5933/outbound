@@ -14,7 +14,7 @@ import {
 import { objectsNear } from './world.js';
 import { universe, godMode } from './state.js';
 import { tapKey, touchUi } from './input.js';
-import { addTapZone, clearTapZones } from './tap-zones.js';
+import { addTapZone, setWindowZones } from './tap-zones.js';
 import {
 	levelReqs, researchPerScience, stationPopulation, getStationMenuItems, getScienceEntries, getStationScienceEntries,
 	shipCargoUsed, shipCargoCapacity, shipFuelMax, shipO2Max, lookupStationName, stationMaxDockSpeed, stationDrawSize,
@@ -626,7 +626,7 @@ export function renderInventory(ctx, canvas, ship, gameTime) {
 		ctx.font = `11px ${FONT_FAMILY}`;
 		const pulse = 0.7 + Math.sin(gameTime * 4) * 0.2;
 		ctx.fillStyle = textColor(pulse);
-		clearTapZones(); // of the rows it covers
+		setWindowZones(ctx, dlgX, dlgY, dlgW, dlgH);
 		drawKeyHints(ctx, '[Y] Confirm  [N] Cancel', dlgX + dlgW / 2, dlgY + 44);
 	}
 
@@ -669,7 +669,7 @@ function drawFooter(ctx, menuX, menuY, menuW, menuH, gameTime, text) {
 
 /** Helper: draw the standard menu panel frame (background, border, corner accents). */
 function drawMenuPanel(ctx, canvas, menuX, menuY, menuW, menuH) {
-	clearTapZones(); // the HUD can't be used behind a menu
+	setWindowZones(ctx, menuX, menuY, menuW, menuH);
 	// Dim the whole screen, however much the panel was shrunk to fit
 	ctx.fillStyle = 'rgba(0,0,0,0.5)';
 	ctx.fillRect(-canvas.width * 2, -canvas.height * 2, canvas.width * 5, canvas.height * 5);
@@ -862,7 +862,7 @@ export function renderInteractMenu(ctx, canvas, ship, gameTime) {
 
 /** Cover the station menu with a sub-menu's panel, title and subtitle. */
 function drawSubMenuFrame(ctx, { menuX, menuY, menuW, menuH }, title, subtitle) {
-	clearTapZones(); // of the menu it covers
+	setWindowZones(ctx, menuX, menuY, menuW, menuH);
 	ctx.fillStyle = 'rgba(10,15,30,0.97)';
 	ctx.fillRect(menuX + 1, menuY + 1, menuW - 2, menuH - 2);
 	ctx.strokeStyle = 'rgba(80,180,255,0.6)';

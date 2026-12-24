@@ -1,6 +1,6 @@
 // Menu overlay: shows one panel at a time and handles back and keyboard navigation.
 import { setMenuOpen } from './state.js';
-import { touchUi } from './input.js';
+import { onOverlayBack, touchUi } from './input.js';
 
 const menuEl = document.getElementById('menu');
 const statusEl = document.getElementById('menu-status');
@@ -145,6 +145,7 @@ window.addEventListener('keydown', (e) => {
 // The game cancels wheel events to zoom, which would stop the save list from scrolling
 menuEl.addEventListener('wheel', (e) => e.stopPropagation());
 
+onOverlayBack(menuEl, '.menu-panel', menuBack);
 menuEl.addEventListener('click', (e) => {
 	if (current === 'splash') {
 		openMenu('main');

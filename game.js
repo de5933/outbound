@@ -17,7 +17,7 @@ import {
 } from './world.js';
 import { applyCamera, snapCamera, updateCamera, viewHalfExtent } from './camera.js';
 import { update, requestRespawn } from './update.js';
-import { clearJustPressed, consumeWheelDelta, consumePinch, tapKey } from './input.js';
+import { clearJustPressed, consumeWheelDelta, consumePinch, onOverlayBack, tapKey } from './input.js';
 import { clearTapZones, isOverTapZone } from './tap-zones.js';
 import { renderWidget, ringCursor, widgetReach } from './flight-widget.js';
 import { newSaveKey, hasSave, readSave, deleteSave, listSaves, mostRecentSave, uniqueSaveName, clearStorage } from './saves.js';
@@ -531,6 +531,7 @@ function confirmRename() {
 
 renameCancelBtn.addEventListener('click', hideRenameDialog);
 renameConfirmBtn.addEventListener('click', confirmRename);
+onOverlayBack(renameOverlay, '#rename-panel', hideRenameDialog);
 renameInput.addEventListener('keydown', (e) => {
 	e.stopPropagation();
 	if (e.key === 'Enter') confirmRename();

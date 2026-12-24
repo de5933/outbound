@@ -55,7 +55,6 @@ bindHoldButton(killVelocityBtn, 'KeyZ');
 flipBtn.addEventListener('pointerdown', (e) => {
 	if (e.button === 0) tapKey('KeyR');
 });
-widget.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('blur', () => setThrustPress(null));
 
 /** Distance from the ship to the icons in the circle, in screen pixels. Grows with the ship when zoomed in. */

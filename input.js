@@ -131,9 +131,13 @@ canvas.addEventListener('pointercancel', (e) => {
 canvas.addEventListener('pointerleave', (e) => {
 	if (e.pointerId === pressId) pointer.over = false;
 });
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('mousedown', (e) => {
 	if (e.button === 1) e.preventDefault(); // no autoscroll on middle-click
+	if (e.button === 2) tapKey('Tab'); // back
+});
+// Right-click goes back. Text fields keep the browser's menu, for pasting.
+window.addEventListener('contextmenu', (e) => {
+	if (!isTextField(e.target)) e.preventDefault();
 });
 window.addEventListener('blur', () => {
 	cancelPresses();
@@ -172,6 +176,26 @@ export function pointerIdleTime() {
 	return (performance.now() - lastPointerTime) / 1000;
 }
 
+function isTextField(el) {
+	return el.tagName === 'INPUT';
+}
+
+/** Call `back` on a right-click anywhere on a page overlay, or a click or tap on it outside its windows. */
+export function onOverlayBack(overlay, windowSelector, back) {
+	let down = null; // where the press started, and ended: selecting text can end outside
+	let up = null;
+	const isOutside = (el) => el !== null && !el.closest(windowSelector);
+	overlay.addEventListener('mousedown', (e) => {
+		down = e.target;
+		up = null;
+		if (e.button === 2 && !isTextField(e.target)) back();
+	});
+	overlay.addEventListener('mouseup', (e) => { up = e.target; });
+	overlay.addEventListener('click', (e) => {
+		if (isOutside(e.target) && isOutside(down) && isOutside(up)) back();
+	});
+}
+
 /** Make an on-screen button act as a key for as long as it is held. */
 export function bindHoldButton(button, code) {
 	const release = () => { keys[code] = false; };
@@ -180,7 +204,6 @@ export function bindHoldButton(button, code) {
 		keys[code] = true;
 	});
 	button.addEventListener('lostpointercapture', release);
-	button.addEventListener('contextmenu', (e) => e.preventDefault());
 	window.addEventListener('blur', release);
 }
 

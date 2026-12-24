@@ -196,7 +196,7 @@ function updateInventory() {
 		if (justPressed['KeyY']) {
 			ship.deployConfirm = false;
 			deployStationCore();
-		} else if (justPressed['KeyN'] || justPressed['Escape']) {
+		} else if (justPressed['KeyN'] || justPressed['Escape'] || justPressed['Tab']) {
 			ship.deployConfirm = false;
 		}
 		return;
