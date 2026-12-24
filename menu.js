@@ -1,9 +1,12 @@
 // Menu overlay: shows one panel at a time and handles back and keyboard navigation.
 import { setMenuOpen } from './state.js';
+import { touchUi } from './input.js';
 
 const menuEl = document.getElementById('menu');
 const statusEl = document.getElementById('menu-status');
 const panels = [...menuEl.querySelectorAll('.menu-panel')];
+
+if (touchUi) menuEl.querySelector('.splash-prompt').textContent = 'Tap to start';
 
 let parents = []; // panels to go back to, most recent last
 let current = null;
@@ -24,7 +27,7 @@ function display(name) {
 	menuEl.classList.remove('hidden');
 	setMenuOpen(true);
 	const first = focusable()[0];
-	if (first) first.focus();
+	if (first) first.focus({ preventScroll: true }); // or How to Play would open at its Back button
 }
 
 /** Open the menu at a top-level panel ('splash', 'main' or 'pause'). */

@@ -12,7 +12,7 @@ import {
 	RESEARCH_DIST_SCALE, RESEARCH_INTERSTELLAR_DIST,
 	SHIP_DRY_MASS, FUEL_MASS, CARGO_MASS, RAMJET_MASS, SHIP_MAX_HP,
 } from '../constants.js';
-import { universe } from '../state.js';
+import { universe, hoveredStation } from '../state.js';
 import { drawOutlinedText, drawPie, queueLabel } from '../labels.js';
 import { drawAtom, drawGem, shade, MINERAL_COLOR, RESEARCH_COLOR } from '../icons.js';
 import { drawRangeCircle } from './range-circle.js';
@@ -685,12 +685,29 @@ export function stationDockRange(station) {
 	return stationDrawSize(station) + INTERACT_RANGE;
 }
 
+/** Pulsing light behind a station, to show it can be clicked. */
+function drawHoverGlow(ctx, sx, sy, size, gameTime) {
+	const radius = size * 1.7;
+	const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, radius);
+	glow.addColorStop(0, 'rgba(120,210,255,0.9)');
+	glow.addColorStop(0.45, 'rgba(90,190,255,0.5)');
+	glow.addColorStop(1, 'rgba(80,180,255,0)');
+	ctx.globalAlpha = 0.85 + Math.sin(gameTime * 5) * 0.15;
+	ctx.fillStyle = glow;
+	ctx.beginPath();
+	ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+	ctx.fill();
+	ctx.globalAlpha = 1;
+}
+
 export function renderStation(ctx, sx, sy, obj, ship, gameTime) {
 	const level = obj.level || 1;
 	const effectiveSize = stationDrawSize(obj);
 
 	// Docking range indicator
 	drawRangeCircle(ctx, sx, sy, obj, ship, stationDockRange(obj), '#fff');
+
+	if (obj === hoveredStation) drawHoverGlow(ctx, sx, sy, effectiveSize, gameTime);
 
 	const brightnessBoost = Math.min(60, (level - 1) * 12);
 	const r = Math.min(255, obj.baseColor[0] + brightnessBoost);

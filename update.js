@@ -16,11 +16,15 @@ import {
 	INTERSTELLAR_STAR_VISIT_RANGE, INTERSTELLAR_STAR_VISIT_MAX_VEL,
 	formatDistance,
 } from './constants.js';
-import { keys, justPressed, clearJustPressed, consumeWheelDelta } from './input.js';
+import { keys, justPressed, clearJustPressed, consumeWheelDelta, consumePinch } from './input.js';
+import { readPointer } from './pointer-controls.js';
+import { readWidget } from './flight-widget.js';
+import { handleTaps } from './tap-zones.js';
 import { MINERAL_COLOR, readable } from './icons.js';
 import {
 	ship, stationCollecting, thrusters, resetThrusters, explosionParts, menuOpen, setMenuOpen, godMode, idealRocketMode,
 	advanceGameTime, gameTime, spawnExplosion, universe, zoom, setZoom, resetShipTo,
+	setHoveredStation,
 } from './state.js';
 import {
 	objectsNear, gravityAt, addObjectToWorld, mulberry32, starsNear, switchToSystem, switchToInterstellar,
@@ -303,21 +307,27 @@ function toggleDock() {
 			showMessage('Ramjet attached', 2);
 		}
 	} else if (target) {
-		const maxDock = stationMaxDockSpeed(target);
-		if (Math.hypot(ship.vx, ship.vy) > maxDock) {
-			showMessage(`Slow down: max ${Math.round(maxDock)} m/s`, 2);
-			return;
-		}
-		ship.interacting = true;
-		ship.interactStation = target;
-		ship.menuIndex = 0;
-		ship.deployConfirm = false;
-		// Halt all movement — momentum is dumped on docking
-		ship.vx = 0;
-		ship.vy = 0;
-		ship.angularVel = 0;
-		ship.autoFlipping = false;
+		dockWith(target);
 	}
+}
+
+/** Dock with a station in range, unless the ship is too fast. */
+function dockWith(station) {
+	const maxDock = stationMaxDockSpeed(station);
+	if (Math.hypot(ship.vx, ship.vy) > maxDock) {
+		showMessage(`Slow down: max ${Math.round(maxDock)} m/s`, 2);
+		return;
+	}
+	ship.interacting = true;
+	ship.interactStation = station;
+	ship.menuIndex = 0;
+	ship.deployConfirm = false;
+	// Halt all movement — momentum is dumped on docking
+	ship.vx = 0;
+	ship.vy = 0;
+	ship.angularVel = 0;
+	ship.autoFlipping = false;
+	ship.steering = false;
 }
 
 /** While docked: stay put, refuel and resupply. */
@@ -380,8 +390,12 @@ function respawn() {
 
 export function update(dt, canvas) {
 	ship.maxHp = shipMaxHp(ship);
+	setHoveredStation(null);
 
-	// Zoom — +/- keys and mouse wheel
+	handleTaps();
+
+	// Zoom — +/- keys, mouse wheel and pinching
+	setZoom(zoom * consumePinch());
 	const wheel = consumeWheelDelta();
 	if (wheel < 0 || justPressed['Equal'] || justPressed['NumpadAdd']) setZoom(zoom * 1.15);
 	if (wheel > 0 || justPressed['Minus'] || justPressed['NumpadSubtract']) setZoom(zoom / 1.15);
@@ -407,7 +421,7 @@ export function update(dt, canvas) {
 		return;
 	}
 	if (universe.mode === 'interstellar') {
-		updateInterstellar(dt);
+		updateInterstellar(dt, canvas);
 		return;
 	}
 	if (ship.dead) {
@@ -419,6 +433,13 @@ export function update(dt, canvas) {
 	if (justPressed['KeyF']) toggleDock();
 	if (ship.interacting) updateStationMenu();
 	const autoFlipPressed = justPressed['KeyR'];
+	const nearby = objectsNearShip(canvas);
+	let controls = null;
+	if (!ship.interacting) {
+		controls = { ...readPointer(canvas, nearby), ...readWidget(canvas, dt) };
+		setHoveredStation(controls.hovered);
+		if (controls.dock) dockWith(controls.dock);
+	}
 	clearJustPressed();
 
 	if (ship.deployMessageTime > 0) {
@@ -429,13 +450,12 @@ export function update(dt, canvas) {
 		}
 	}
 
-	const nearby = objectsNearShip(canvas);
 	if (ship.interacting) {
 		updateDocked(dt, nearby);
 		return;
 	}
 
-	fly(dt, autoFlipPressed);
+	fly(dt, autoFlipPressed, controls);
 
 	// God mode — restore fuel, hp, and life support
 	if (godMode) {
@@ -533,8 +553,8 @@ export function update(dt, canvas) {
 	}
 }
 
-/** Thrusters, rotation and auto flip, from the keys held. */
-function fly(dt, autoFlipPressed) {
+/** Thrusters, rotation and auto flip, from the keys held and the controls read from the pointer and the flight widget. */
+function fly(dt, autoFlipPressed, controls) {
 	const mass = shipMass(ship, idealRocketMode);
 	const rcs = (RCS_FORCE + getUpgradeBonus(ship, 'rcs')) / mass;
 	const drive = (MAIN_DRIVE_FORCE + getUpgradeBonus(ship, 'engine')) / mass;
@@ -559,25 +579,45 @@ function fly(dt, autoFlipPressed) {
 		else if (ship.angularVel < -0.001) thrusters.rotateCW = true;
 	};
 
+	// Manual rotation overrides steering by pointer
+	const turnLeft = keys['KeyQ'] || controls.turn < 0;
+	const turnRight = keys['KeyE'] || controls.turn > 0;
+	const killVelocity = keys['KeyZ'] || controls.killVelocity;
+	const manualRotation = turnLeft || turnRight || keys['KeyX'] || killVelocity;
+	if (manualRotation || !hasFuel) ship.steering = false;
+	else ship.fuel -= ROTATION_FUEL_RATE * steer(controls.heading, dt, torque) * dt;
+
 	if (hasFuel) {
+		if (controls.rcs !== null) {
+			// Forward and sideways thrusters share the push, each burning fuel for its part
+			const forward = Math.cos(controls.rcs - ship.angle);
+			const starboard = Math.sin(controls.rcs - ship.angle);
+			ship.vx += Math.cos(controls.rcs) * rcs * dt;
+			ship.vy += Math.sin(controls.rcs) * rcs * dt;
+			ship.fuel -= RCS_FUEL_RATE * (Math.abs(forward) + Math.abs(starboard)) * dt;
+			if (forward > 0.1) thrusters.rearFwd = true;
+			if (forward < -0.1) thrusters.frontBrk = true;
+			if (starboard > 0.1) thrusters.leftR = true;
+			if (starboard < -0.1) thrusters.rightL = true;
+		}
 		if (keys['KeyW']) rcsBurn(cos, sin, 'rearFwd');
 		if (keys['KeyS']) rcsBurn(-cos, -sin, 'frontBrk');
 		if (keys['KeyA']) rcsBurn(sin, -cos, 'rightL');
 		if (keys['KeyD']) rcsBurn(-sin, cos, 'leftR');
-		if (keys['KeyQ']) {
+		if (turnLeft) {
 			ship.angularVel -= torque * dt;
 			ship.fuel -= ROTATION_FUEL_RATE * dt;
 			thrusters.rotateCCW = true;
 		}
-		if (keys['KeyE']) {
+		if (turnRight) {
 			ship.angularVel += torque * dt;
 			ship.fuel -= ROTATION_FUEL_RATE * dt;
 			thrusters.rotateCW = true;
 		}
 		// X = kill rotation only (preserve velocity)
 		if (keys['KeyX']) killRotation();
-		// Z = kill rotation and velocity
-		if (keys['KeyZ']) {
+		// Z or middle-click = kill rotation and velocity
+		if (killVelocity) {
 			const speed = Math.hypot(ship.vx, ship.vy);
 			if (speed > 0) {
 				const reduction = Math.min(rcs * dt, speed);
@@ -594,7 +634,7 @@ function fly(dt, autoFlipPressed) {
 			killRotation();
 		}
 		// SPACE = main drive
-		if (keys['Space']) {
+		if (keys['Space'] || controls.thrust) {
 			ship.vx += cos * drive * dt;
 			ship.vy += sin * drive * dt;
 			ship.fuel -= MAIN_DRIVE_FUEL_RATE * dt;
@@ -607,36 +647,24 @@ function fly(dt, autoFlipPressed) {
 		ship.autoFlipping = !ship.autoFlipping;
 		ship.autoFlipTarget = null;
 	}
-	// Manual rotation cancels auto-flip
-	if (keys['KeyQ'] || keys['KeyE'] || keys['KeyX'] || keys['KeyZ'] || !hasFuel) ship.autoFlipping = false;
+	// Manual rotation and steering cancel auto-flip
+	if (manualRotation || ship.steering || !hasFuel) ship.autoFlipping = false;
 	if (ship.autoFlipping) autoFlip(dt, torque);
 
 	ship.fuel = Math.max(0, ship.fuel);
 }
 
-/** Turn the ship to face away from its direction of travel. */
-function autoFlip(dt, torque) {
-	if (Math.hypot(ship.vx, ship.vy) < 1) {
-		ship.autoFlipping = false; // no direction of travel to point away from
-		return;
-	}
-	// Shortest signed turn to the target, worked out afresh every frame so an overshoot is
-	// corrected by turning back rather than by going round again
+/** The same angle as a turn the short way round, from -PI to PI. */
+function shortestTurn(angle) {
 	const TAU = Math.PI * 2;
-	const targetAngle = Math.atan2(-ship.vy, -ship.vx);
-	const shortest = (angle) => ((angle + Math.PI) % TAU + TAU) % TAU - Math.PI;
-	const error = shortest(targetAngle - ship.angle);
-	// Gravity bends the path, so turn along with the target instead of trailing behind it
-	const targetSpin = ship.autoFlipTarget == null || dt <= 0
-		? 0
-		: Math.max(-AUTO_FLIP_MAX_SPIN, Math.min(AUTO_FLIP_MAX_SPIN, shortest(targetAngle - ship.autoFlipTarget) / dt));
-	ship.autoFlipTarget = targetAngle;
-	if (Math.abs(error) < 0.03 && Math.abs(ship.angularVel - targetSpin) < 0.2) {
-		ship.angle += error;
-		ship.angularVel = 0;
-		ship.autoFlipping = false;
-		return;
-	}
+	return ((angle + Math.PI) % TAU + TAU) % TAU - Math.PI;
+}
+
+/**
+ * Change the ship's spin so that it turns by `error` and ends up spinning at `targetSpin`.
+ * Returns the throttle used, from 0 to 1.
+ */
+function spinToward(error, targetSpin, dt, torque) {
 	// The spin to have at this distance: the fastest that can still brake in time, easing
 	// off in proportion to the error close to the target. The margin covers frame time.
 	const gain = 6;
@@ -650,12 +678,57 @@ function autoFlip(dt, torque) {
 	const maxChange = torque * dt;
 	const change = Math.max(-maxChange, Math.min(maxChange, wanted - ship.angularVel));
 	ship.angularVel += change;
-	// Partial thrust burns proportionally less
 	const throttle = maxChange > 0 ? Math.abs(change) / maxChange : 0;
-	ship.fuel -= ROTATION_FUEL_RATE * throttle * dt;
 	if (throttle > 0.1) {
 		if (change > 0) thrusters.rotateCW = true; else thrusters.rotateCCW = true;
 	}
+	return throttle;
+}
+
+/**
+ * Turn the ship to a heading. When the heading goes away, stop the turn wherever it got to.
+ * Returns the turning throttle used, from 0 to 1.
+ */
+function steer(heading, dt, torque) {
+	if (heading === null) {
+		if (!ship.steering) return 0;
+		const throttle = spinToward(0, 0, dt, torque);
+		if (Math.abs(ship.angularVel) < 0.001) ship.steering = false;
+		return throttle;
+	}
+	ship.steering = true;
+	const error = shortestTurn(heading - ship.angle);
+	if (Math.abs(error) < 0.03 && Math.abs(ship.angularVel) < 0.2) {
+		ship.angle += error;
+		ship.angularVel = 0;
+		return 0;
+	}
+	return spinToward(error, 0, dt, torque);
+}
+
+/** Turn the ship to face away from its direction of travel. */
+function autoFlip(dt, torque) {
+	if (Math.hypot(ship.vx, ship.vy) < 1) {
+		ship.autoFlipping = false; // no direction of travel to point away from
+		return;
+	}
+	// Shortest signed turn to the target, worked out afresh every frame so an overshoot is
+	// corrected by turning back rather than by going round again
+	const targetAngle = Math.atan2(-ship.vy, -ship.vx);
+	const error = shortestTurn(targetAngle - ship.angle);
+	// Gravity bends the path, so turn along with the target instead of trailing behind it
+	const targetSpin = ship.autoFlipTarget == null || dt <= 0
+		? 0
+		: Math.max(-AUTO_FLIP_MAX_SPIN, Math.min(AUTO_FLIP_MAX_SPIN, shortestTurn(targetAngle - ship.autoFlipTarget) / dt));
+	ship.autoFlipTarget = targetAngle;
+	if (Math.abs(error) < 0.03 && Math.abs(ship.angularVel - targetSpin) < 0.2) {
+		ship.angle += error;
+		ship.angularVel = 0;
+		ship.autoFlipping = false;
+		return;
+	}
+	// Partial thrust burns proportionally less
+	ship.fuel -= ROTATION_FUEL_RATE * spinToward(error, targetSpin, dt, torque) * dt;
 }
 
 /** Planets always hurt; debris and asteroids only when moving through them. */
@@ -742,7 +815,7 @@ function visitStar(star) {
 	});
 }
 
-function updateInterstellar(dt) {
+function updateInterstellar(dt, canvas) {
 	// Nearest star in range, for the visit prompt
 	universe.nearStar = null;
 	let nearestDist = Infinity;
@@ -756,6 +829,7 @@ function updateInterstellar(dt) {
 
 	// Visit star with [F]
 	const visit = justPressed['KeyF'] && universe.nearStar && Math.hypot(ship.vx, ship.vy) < INTERSTELLAR_STAR_VISIT_MAX_VEL;
+	const controls = readWidget(canvas, dt);
 	clearJustPressed();
 	if (visit) {
 		visitStar(universe.nearStar);
@@ -765,15 +839,19 @@ function updateInterstellar(dt) {
 	// Rotation and forward thrust only. No Z kill — the ramjet has no brakes in interstellar space,
 	// so the player must turn round and thrust the other way to slow down.
 	resetThrusters();
-	if (keys['KeyQ']) {
+	const turnLeft = keys['KeyQ'] || controls.turn < 0;
+	const turnRight = keys['KeyE'] || controls.turn > 0;
+	if (turnLeft) {
 		ship.angularVel -= INTERSTELLAR_ROTATION_SPEED * dt;
 		thrusters.rotateCCW = true;
 	}
-	if (keys['KeyE']) {
+	if (turnRight) {
 		ship.angularVel += INTERSTELLAR_ROTATION_SPEED * dt;
 		thrusters.rotateCW = true;
 	}
-	if (keys['Space']) {
+	if (turnLeft || turnRight) ship.steering = false;
+	else steer(controls.heading, dt, INTERSTELLAR_ROTATION_SPEED);
+	if (keys['Space'] || controls.thrust) {
 		ship.vx += Math.cos(ship.angle) * INTERSTELLAR_THRUST * dt;
 		ship.vy += Math.sin(ship.angle) * INTERSTELLAR_THRUST * dt;
 		thrusters.mainDrive = true;
